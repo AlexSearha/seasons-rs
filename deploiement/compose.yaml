@@ -1,0 +1,27 @@
+# Seasons Clips : stack Dockge. L'image est construite par GitHub (ghcr.io) : pour mettre à jour,
+# change le numéro de version de l'image puis clique sur « Update » dans Dockge.
+# Les valeurs ${...} viennent du panneau .env de la stack.
+services:
+  seasons-clips:
+    image: ghcr.io/${GITHUB_COMPTE}/seasons-clips:${CLIPS_IMAGE_VERSION:-latest}
+    container_name: seasons-clips
+    restart: unless-stopped
+    ports:
+      - "8096:8000"
+    volumes:
+      - /mnt/vol1/seasons-clips:/data
+    environment:
+      TZ: Europe/Paris
+      CLIPS_UTILISATEUR: ${CLIPS_UTILISATEUR}
+      CLIPS_MOT_DE_PASSE: ${CLIPS_MOT_DE_PASSE}
+      CLIPS_URL_PUBLIQUE: ${CLIPS_URL_PUBLIQUE}
+      CLIPS_METUBE_URL: ${CLIPS_METUBE_URL}
+      CLIPS_WHISPER_URL: ${CLIPS_WHISPER_URL}
+      CLIPS_GEMINI_CLE: ${CLIPS_GEMINI_CLE}
+      CLIPS_GEMINI_MODELE: gemini-flash-lite-latest
+      CLIPS_GEMINI_IMAGE_MODELE: gemini-3.1-flash-image
+      CLIPS_GEMINI_IMAGE_CLE: ${CLIPS_GEMINI_IMAGE_CLE:-}
+      CLIPS_POSTIZ_URL: ${CLIPS_POSTIZ_URL}
+      CLIPS_POSTIZ_CLE: ${CLIPS_POSTIZ_CLE}
+      CLIPS_YOUTUBE_VISIBILITE: public
+      CLIPS_NTFY_SUJET: ${CLIPS_NTFY_SUJET}

@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Partition / piano roll · Seasons Clips</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="entete">
+  <a href="/"><button class="discret">← Projets</button></a>
+  <h1 id="titre-projet">Partition / piano roll</h1>
+  <span class="etat-sauvegarde" id="sauvegarde"></span>
+</header>
+
+<main class="ecran-page">
+  <div class="ecran-colonne">
+
+    <section class="panneau">
+      <h2>1 · Analyse de l'écran</h2>
+      <p class="message" id="analyse-etat">…</p>
+      <div class="barre-progression" id="analyse-barre" hidden><span></span></div>
+      <div class="cadre-source" id="cadre-source">
+        <img id="image-source" alt="Image de l'enregistrement">
+        <div class="zone" id="zone" hidden>
+          <span class="poignee" data-coin="nw"></span><span class="poignee" data-coin="ne"></span>
+          <span class="poignee" data-coin="sw"></span><span class="poignee" data-coin="se"></span>
+        </div>
+        <div class="marque-tete" id="marque-tete" hidden></div>
+        <div class="familles" id="familles" hidden></div>
+      </div>
+      <canvas id="graphique" height="110" aria-label="Tête de lecture et énergie de la musique au fil du temps"></canvas>
+      <div class="ligne-actions">
+        <label class="curseur-temps">Instant <input type="range" id="temps" min="0" max="1" step="0.1" value="0"> <span id="temps-texte">0:00</span></label>
+      </div>
+      <div class="ligne-actions">
+        <button id="b-zone">Modifier la zone</button>
+        <button id="b-tete">Indiquer la tête de lecture</button>
+        <button id="b-auto" class="discret">Revenir à l'automatique</button>
+        <button id="b-relancer" class="principal" hidden>Relancer l'analyse</button>
+      </div>
+      <p class="aide" id="aide-analyse">La zone orange est la partie de l'écran filmée par la caméra. La ligne orange est la tête de lecture trouvée à cet instant.</p>
+    </section>
+
+    <section class="panneau">
+      <h2>2 · Extrait</h2>
+      <div class="onglets-extraits" id="onglets-extraits" role="tablist" aria-label="Extraits de l'enregistrement"></div>
+      <div class="ligne-actions">
+        <label class="champ-court">Début <input type="text" id="debut" inputmode="decimal"></label>
+        <button id="b-debut" class="discret">Début à l'instant choisi</button>
+        <label class="champ-court">Fin <input type="text" id="fin" inputmode="decimal"></label>
+        <button id="b-fin" class="discret">Fin à l'instant choisi</button>
+        <span class="meta" id="duree-extrait"></span>
+      </div>
+      <div class="ligne-actions">
+        <button type="button" id="b-extrait-ajouter">Nouvel extrait à l'instant choisi</button>
+        <button type="button" class="discret" id="b-extrait-suppr">Supprimer cet extrait</button>
+        <span class="aide">Un nouvel extrait reprend le style de celui-ci (ambiance, familles, son) ; il démarre avec un seul plan.</span>
+      </div>
+    </section>
+
+    <section class="panneau">
+      <h2>3 · Plans et réglages</h2>
+      <div class="bloc-recettes">
+        <div class="ligne-actions">
+          <span class="aide">Recette</span>
+          <select id="recette-choix"><option value="">Choisir une recette…</option></select>
+          <label class="case"><input type="checkbox" id="recette-plans" checked> découpage en plans</label>
+          <label class="case"><input type="checkbox" id="recette-titre"> titre</label>
+          <button type="button" id="b-recette-appliquer">Appliquer</button>
+          <button type="button" class="discret" id="b-recette-suppr">Supprimer la recette</button>
+        </div>
+        <div class="ligne-actions">
+          <input type="text" id="recette-nom" maxlength="60" placeholder="Nom de la recette (ex. Guerre, tutti)">
+          <button type="button" class="discret" id="b-recette-enregistrer">Enregistrer ce montage comme recette</button>
+          <span class="aide" id="recette-info"></span>
+        </div>
+      </div>
+      <div class="ligne-actions">
+        <button type="button" id="b-montage-auto">Montage auto</button>
+        <span class="choix" id="montage-rythme"><button type="button" data-val="calme">Calme</button><button type="button" data-val="equilibre" class="actif">Équilibré</button><button type="button" data-val="nerveux">Nerveux</button></span>
+        <span class="aide" id="montage-info">Plans proposés d'après la musique : coupes sur les changements de page et les montées, scène selon l'énergie.</span>
+      </div>
+      <div class="bloc-plans">
+        <div class="ligne-actions barre-histo">
+          <button type="button" class="discret" id="b-annuler" title="Ctrl+Z" disabled>↶ Annuler</button>
+          <button type="button" class="discret" id="b-refaire" title="Ctrl+Y ou Ctrl+Maj+Z" disabled>↷ Refaire</button>
+          <span class="aide" id="histo-info">Glisse une coupe ou un texte pour le déplacer, tire les bords d'un texte pour changer sa période. Maintiens Alt pour ne pas aimanter sur les mesures.</span>
+        </div>
+        <div class="frise-plans" id="frise-plans" role="group" aria-label="Plans de l'extrait"></div>
+        <div class="ligne-actions">
+          <button type="button" class="principal" id="b-couper">Couper à l'instant choisi</button>
+          <button type="button" class="discret" id="b-suppr-plan">Supprimer ce plan</button>
+          <span class="aide" id="plan-info"></span>
+        </div>
+        <div class="reglages-plan">
+          <div class="champ">Vue fixe
+            <span class="choix" data-scene-groupe="fixe"><button type="button" data-scene="statique">Statique lumineux</button><button type="button" data-scene="lanterne">Lanterne</button><button type="button" data-scene="archive">Archive</button><button type="button" data-scene="braises">Braises</button></span>
+          </div>
+          <div class="champ">Caméra
+            <span class="choix" data-scene-groupe="camera"><button type="button" data-scene="camera">Caméra qui suit</button><button type="button" data-scene="survol">Survol</button><button type="button" data-scene="orbite">Orbite</button><button type="button" data-scene="strates">Strates</button><button type="button" data-scene="epaule">Épaule</button></span>
+          </div>
+          <label class="champ">Intensité de ce plan <input type="range" id="plan-intensite" min="0.3" max="2" step="0.05"></label>
+          <div class="champ" id="plan-transition-champ">Entrée dans ce plan
+            <span class="choix" id="plan-transition"><button type="button" data-val="cut">Cut</button><button type="button" data-val="fondu">Fondu</button><button type="button" data-val="flash">Flash</button><button type="button" data-val="glisse">Glissé</button></span>
+          </div>
+          <p class="aide" id="plan-aide"></p>
+        </div>
+      </div>
+      <div class="bloc-textes">
+        <div class="titre-sous-etape">Textes incrustés <span class="aide">(dans le style du titre)</span></div>
+        <div class="frise-plans frise-textes" id="frise-textes" role="group" aria-label="Textes incrustés"></div>
+        <div class="ligne-actions">
+          <button type="button" id="b-texte-ajouter">Ajouter un texte à l'instant choisi</button>
+          <button type="button" class="discret" id="b-texte-caler">Caler son début sur l'instant choisi</button>
+          <button type="button" class="discret" id="b-texte-suppr">Supprimer ce texte</button>
+          <span class="aide" id="texte-info"></span>
+        </div>
+        <div class="reglages-plan" id="reglages-texte">
+          <label class="champ">Petite ligne orange (lieu, date…) <input type="text" id="tx-surtitre" maxlength="60" placeholder="ex. Sedan · 1er septembre 1870"></label>
+          <label class="champ">Texte <textarea id="tx-texte" rows="2" maxlength="160" placeholder="ex. L'artillerie ouvre le feu"></textarea></label>
+          <div class="champ">Position
+            <span class="choix" id="tx-position"><button type="button" data-val="haut">Haut</button><button type="button" data-val="milieu">Milieu</button><button type="button" data-val="bas">Bas</button></span>
+          </div>
+          <div class="champ">Période d'affichage
+            <div class="ligne-actions">
+              <label class="champ-court">De <input type="text" id="tx-debut" inputmode="decimal" placeholder="0:05.0"></label>
+              <label class="champ-court">à <input type="text" id="tx-fin" inputmode="decimal" placeholder="0:09.0"></label>
+            </div>
+            <span class="aide" id="tx-periode-info">Temps depuis le début de l'extrait (minutes:secondes). Entrée pour valider.</span>
+          </div>
+        </div>
+      </div>
+      <div class="titre-sous-etape">Réglages communs à tous les plans</div>
+      <div class="reglages-ecran">
+        <div class="champ">Ce que montre l'enregistrement
+          <span class="choix" data-reglage="vue"><button type="button" data-val="pianoroll">Piano roll</button><button type="button" data-val="partition">Partition</button></span>
+        </div>
+        <div class="champ">Format
+          <span class="choix" data-reglage="format"><button type="button" data-val="9:16">9:16 (Reels, Shorts)</button><button type="button" data-val="16:9">16:9 (YouTube)</button></span>
+        </div>
+        <label class="champ">Titre affiché <input type="text" id="r-titre" maxlength="60"></label>
+        <label class="champ">Ligne orange <input type="text" id="r-sous-titre" maxlength="60" placeholder="ex. Acte I · les cordes"></label>
+
+        <div class="champ" data-mode="statique">Ambiance
+          <span class="choix" data-reglage="ambiance"><button type="button" data-val="braise">Braise</button><button type="button" data-val="cendre">Cendre</button><button type="button" data-val="sang">Sang</button></span>
+        </div>
+        <div class="champ" data-mode="statique">Cadrage
+          <span class="choix" data-reglage="cadrage"><button type="button" data-val="auto">Auto</button><button type="button" data-val="entier">Page entière</button><button type="button" data-val="decoupe">Découpée</button></span>
+        </div>
+        <label class="champ" data-mode="statique">Lueur des notes <input type="range" id="r-lueur" min="0" max="2" step="0.05"></label>
+        <label class="champ" data-mode="statique">Traînée derrière la tête <input type="range" id="r-traine" min="0.3" max="3" step="0.1"></label>
+        <div class="champ" data-mode="statique">Familles d'instruments
+          <div class="ligne-actions">
+            <button type="button" id="b-familles">Tracer les familles</button>
+            <button type="button" class="discret" id="b-familles-effacer">Une seule couleur</button>
+          </div>
+          <span class="aide" id="aide-familles"></span>
+        </div>
+        <label class="case" data-mode="statique"><input type="checkbox" id="r-respiration"> Respiration lente (zoom de 1 à 2 %)</label>
+
+        <div class="champ" data-mode="camera">Caméra
+          <span class="choix" data-reglage="style"><button type="button" data-val="pose">Posée</button><button type="button" data-val="energique">Énergique</button></span>
+        </div>
+        <div class="champ" data-mode="camera">Couleurs
+          <span class="choix" data-reglage="couleurs"><button type="button" data-val="seasons">Seasons</button><button type="button" data-val="origine">D'origine</button></span>
+        </div>
+        <label class="champ" data-mode="camera">Mouvement <input type="range" id="r-mouvement" min="0.3" max="2.5" step="0.1"></label>
+        <label class="champ" data-mode="camera">Zoom <input type="range" id="r-zoom" min="0.5" max="2" step="0.05"></label>
+        <label class="champ" data-mode="camera">Flou de profondeur <input type="range" id="r-flou" min="0" max="1" step="0.05"></label>
+        <label class="case"><input type="checkbox" id="r-tete"> Tête de lecture visible</label>
+      </div>
+
+      <div class="bloc-son">
+        <div class="titre-sous-etape">Son</div>
+        <p class="aide" id="son-etat">Son de l'enregistrement. Tu peux le remplacer par ton mix : il est calé tout seul sur l'enregistrement.</p>
+        <div class="ligne-actions">
+          <label class="bouton-fichier"><input type="file" id="son-fichier" accept="audio/*,.wav,.flac,.aif,.aiff" hidden><span id="son-bouton">Envoyer mon mix (WAV, FLAC, MP3)</span></label>
+          <label class="champ-court" id="son-decalage-champ" hidden>Décalage (s) <input type="number" id="son-decalage" step="0.01"></label>
+          <button type="button" class="discret" id="son-retirer" hidden>Revenir au son de l'enregistrement</button>
+        </div>
+        <div class="barre-progression" id="son-barre" hidden><span></span></div>
+        <div class="champ">Volume
+          <span class="choix" data-reglage="volume"><button type="button" data-val="harmonise">Harmonisé (−14 LUFS)</button><button type="button" data-val="original">D'origine</button></span>
+        </div>
+        <p class="aide" id="volume-aide"></p>
+      </div>
+    </section>
+
+    <section class="panneau">
+      <h2>4 · Vidéo</h2>
+      <div class="ligne-actions">
+        <button class="principal" id="b-creer">Créer la vidéo</button>
+        <span class="message" id="video-etat"></span>
+      </div>
+      <div class="barre-progression" id="video-barre" hidden><span></span></div>
+      <video id="video-finale" controls playsinline hidden></video>
+      <div class="ligne-actions" id="video-actions" hidden>
+        <a id="lien-telecharger"><button>Télécharger la vidéo</button></a>
+      </div>
+    </section>
+
+    <section class="panneau" id="bloc-couverture" hidden>
+      <h2>5 · Couverture</h2>
+      <div class="couverture">
+        <div class="colonne-couv">
+          <div class="cadre-couverture" id="cadre-couv">
+            <img id="couv-grande" alt="">
+            <div class="couv-attente" id="couv-attente" hidden><span class="rond"></span>Génération en cours...</div>
+          </div>
+          <div class="legende-couv" id="couv-legende"></div>
+          <div class="actions" id="couv-actions" hidden>
+            <button class="principal" id="couv-choisir">Utiliser comme couverture</button>
+            <a id="couv-telecharger">Télécharger</a>
+            <button class="discret" id="couv-supprimer">Supprimer</button>
+          </div>
+        </div>
+        <div class="reglages-couverture">
+          <div class="sous-etape">
+            <div class="titre-sous-etape">Texte de la couverture</div>
+            <input type="text" id="couv-texte" maxlength="120" placeholder="Laisse vide pour une couverture sans texte">
+          </div>
+          <div class="sous-etape">
+            <div class="titre-sous-etape">Image d'exemple (le style à imiter)</div>
+            <div class="ligne-vignette">
+              <img id="couv-exemple-img" class="vignette" alt="" hidden>
+              <label class="bouton-fichier"><input type="file" id="couv-exemple" accept="image/jpeg,image/png,image/webp" hidden><span id="couv-exemple-bouton">Choisir une image d'exemple</span></label>
+            </div>
+            <div class="aide">La même que pour les vidéos YouTube : elle reste en place pour toutes les couvertures.</div>
+          </div>
+          <div class="sous-etape">
+            <div class="titre-sous-etape">Image à adapter</div>
+            <span class="choix" id="couv-base"><button data-val="video">Une image de la vidéo</button><button data-val="image">Mon image</button></span>
+            <div class="ligne-vignette">
+              <img id="couv-base-img" class="vignette" alt="">
+              <div class="flex1">
+                <div data-base="video">
+                  <input type="range" id="couv-temps" min="0" max="1" step="0.1" style="width:100%">
+                  <div class="aide">Glisse pour choisir l'image (<span id="couv-temps-texte"></span>).</div>
+                </div>
+                <div data-base="image">
+                  <label class="bouton-fichier"><input type="file" id="couv-fichier" accept="image/jpeg,image/png,image/webp" hidden><span id="couv-fichier-bouton">Importer une image</span></label>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="sous-etape">
+            <div class="titre-sous-etape">Consignes <span class="aide">(facultatif)</span></div>
+            <input type="text" id="couv-consignes" maxlength="500" placeholder="Ex. : titre en bas, ambiance plus sombre, garder les notes lisibles">
+          </div>
+          <div class="sous-etape bloc-manuel">
+            <div class="titre-sous-etape">Faire la couverture dans Gemini ou ChatGPT</div>
+            <ol class="etapes-manuel">
+              <li><button class="principal" data-ia="gemini">Préparer pour Gemini</button>
+                <button data-ia="chatgpt">Préparer pour ChatGPT</button>
+                <div class="aide">Télécharge les 2 images et <code>consigne.txt</code>, copie aussi la consigne et ouvre l'IA dans un nouvel onglet.</div></li>
+              <li>Dans l'IA : glisse les 2 images (<code>1-style</code> puis <code>2-a-modifier</code>), colle la consigne
+                (<kbd>Ctrl</kbd>+<kbd>V</kbd>) et envoie. Demande des retouches si besoin, puis télécharge l'image.
+                <details class="voir-consigne"><summary>Voir la consigne</summary>
+                  <textarea id="couv-consigne" readonly rows="9"></textarea>
+                  <button class="discret" id="couv-copier-manuel">Copier</button>
+                </details></li>
+              <li><label class="bouton-fichier principal"><input type="file" id="couv-importer" accept="image/jpeg,image/png,image/webp" hidden><span>Importer ma couverture</span></label>
+                <span class="aide" id="couv-aide-format">Recadrée au format de la vidéo et choisie pour Postiz.</span></li>
+            </ol>
+          </div>
+          <div class="actions" id="couv-bloc-ia" hidden>
+            <button id="couv-generer">Générer avec l'IA (payant)</button>
+            <span class="aide">Environ 20 à 40 secondes par proposition.</span>
+          </div>
+          <div class="message" id="couv-message"></div>
+          <div class="propositions" id="couv-propositions"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panneau" id="bloc-postiz">
+      <h2>6 · Texte et brouillon Postiz</h2>
+      <div id="zone-textes"></div>
+      <div class="titre-sous-etape">Titre (YouTube, TikTok)</div>
+      <input type="text" id="p-titre" maxlength="100">
+      <div class="titre-sous-etape">Texte du post</div>
+      <textarea id="p-description" rows="6" placeholder="Texte du post, avec tes hashtags"></textarea>
+      <div class="aide" id="p-tags"></div>
+      <div id="zone-envoi">
+        <div class="ligne-actions">
+          <label class="case"><input type="checkbox" data-reseau="instagram"> Instagram</label>
+          <label class="case"><input type="checkbox" data-reseau="youtube"> YouTube</label>
+          <label class="case"><input type="checkbox" data-reseau="tiktok"> TikTok</label>
+        </div>
+        <div class="ligne-actions">
+          <label class="champ-court">Date <input type="date" id="p-date"></label>
+          <label class="champ-court">Heure <input type="time" id="p-heure"></label>
+          <button class="principal" id="b-postiz">Créer le brouillon</button>
+        </div>
+      </div>
+      <p class="message" id="postiz-etat"></p>
+    </section>
+  </div>
+
+  <aside class="ecran-apercu">
+    <h2>Aperçu</h2>
+    <div class="cadre-apercu" id="cadre-apercu"><img id="apercu" alt="Aperçu de la vidéo à l'instant choisi"><video id="anime-video" playsinline loop controls hidden></video><span class="chargement" id="apercu-chargement" hidden>…</span></div>
+    <div class="apercu-anime">
+      <div class="ligne-actions">
+        <button type="button" class="principal" id="b-anime">Aperçu animé</button>
+        <span class="choix" id="anime-duree"><button type="button" data-val="8" class="actif">8 s autour de l'instant</button><button type="button" data-val="tout">Tout l'extrait</button></span>
+      </div>
+      <div class="barre-progression" id="anime-barre" hidden><span></span></div>
+      <p class="aide" id="anime-etat">Image fixe de la vidéo finale à l'instant choisi. « Aperçu animé » calcule une petite vidéo avec le son pour voir la dynamique (quelques secondes).</p>
+      <button type="button" class="discret" id="b-fixe" hidden>Revenir à l'image fixe</button>
+    </div>
+  </aside>
+</main>
+<script src="/static/textes.js"></script>
+<script src="/static/ecran.js"></script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connexion - Seasons Clips</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page-connexion">
+<form class="carte-connexion" method="post" action="/connexion">
+  <h1>Seasons Clips</h1>
+  <p class="meta">Connecte-toi pour créer et relire tes extraits.</p>
+  <p class="message erreur" id="erreur" hidden></p>
+  <label>Identifiant<input type="text" name="utilisateur" autocomplete="username" required autofocus></label>
+  <label>Mot de passe<input type="password" name="mot_de_passe" autocomplete="current-password" required></label>
+  <label class="case"><input type="checkbox" name="rester" checked> Rester connecté 30 jours</label>
+  <input type="hidden" name="suite" id="suite">
+  <button class="principal" type="submit">Se connecter</button>
+</form>
+<script>
+const q = new URLSearchParams(location.search);
+document.getElementById('suite').value = q.get('suite') || '/';
+const e = q.get('erreur');
+if (e) {
+  const el = document.getElementById('erreur');
+  el.hidden = false;
+  el.textContent = e === 'attente' ? 'Trop d\'essais : réessaie dans quelques minutes.' : 'Identifiant ou mot de passe incorrect.';
+}
+</script>
+</body>
+</html>

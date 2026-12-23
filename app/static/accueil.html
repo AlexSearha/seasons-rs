@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seasons Clips</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/posts.css">
+</head>
+<body>
+<header class="entete">
+  <h1>Seasons Clips <span class="version" id="version"></span></h1>
+  <nav class="nav-app"><a href="/" class="actif">Vidéos</a><a href="/posts">Posts</a></nav>
+  <form method="post" action="/deconnexion"><button class="discret" type="submit">Se déconnecter</button></form>
+</header>
+
+<main class="accueil">
+  <section class="panneau nouveau">
+    <h2>Nouveau projet</h2>
+    <div class="onglets" id="onglets">
+      <button type="button" class="actif" data-onglet="youtube">Vidéo YouTube</button>
+      <button type="button" data-onglet="ecran">Partition / piano roll</button>
+    </div>
+    <form id="formulaire-ecran" hidden>
+      <label class="champ">Enregistrement d'écran de ton logiciel, avec le son (MP4, MOV, MKV, WebM)
+        <input type="file" id="fichier-ecran" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mkv,.mov,.mp4" required>
+      </label>
+      <label class="champ">Titre <input type="text" id="titre-ecran" maxlength="100" placeholder="ex. Guerre · Les cordes"></label>
+      <div class="grille-choix">
+        <div class="champ">Ce que montre l'enregistrement
+          <span class="choix" data-champ="vue"><button type="button" data-val="pianoroll" class="actif">Piano roll</button><button type="button" data-val="partition">Partition</button></span>
+        </div>
+        <label class="champ" id="champ-recette" hidden>Recette de montage (facultatif)
+          <select id="recette-ecran"><option value="">Aucune : réglages par défaut</option></select>
+        </label>
+      </div>
+      <div class="actions">
+        <button class="principal" type="submit" id="envoyer-ecran">Envoyer</button>
+        <span class="aide" id="aide-ecran">Studio One, Cubase, Dorico, MuseScore, Sibelius... peu importe le logiciel : l'appli repère toute seule la tête de lecture et la zone utile, puis tu choisis le style avec un aperçu.</span>
+      </div>
+      <div class="barre-progression" id="barre-envoi" hidden><span></span></div>
+      <p class="message erreur" id="erreur-ecran" hidden></p>
+    </form>
+    <form id="formulaire">
+      <label class="champ">Lien de la vidéo YouTube
+        <input type="url" id="lien" placeholder="https://www.youtube.com/watch?v=..." required>
+      </label>
+      <div class="grille-choix">
+        <div class="champ">Type de vidéo
+          <span class="choix" data-champ="type"><button type="button" data-val="parole" class="actif">Vidéo parlée</button><button type="button" data-val="musique">Morceau sans paroles</button></span>
+        </div>
+        <div class="champ" data-si="parole">Langue parlée
+          <span class="choix" data-champ="langue"><button type="button" data-val="fr" class="actif">Français</button><button type="button" data-val="en">Anglais</button></span>
+        </div>
+        <div class="champ">Cadrage par défaut
+          <span class="choix" data-champ="cadrage"><button type="button" data-val="flou" class="actif">Image entière, fond flouté</button><button type="button" data-val="centre">Plein écran (recadré)</button></span>
+        </div>
+        <div class="champ">Nombre d'extraits
+          <select id="nombre"><option>3</option><option>4</option><option selected>5</option><option>6</option><option>8</option><option>10</option></select>
+        </div>
+        <div class="champ" data-si="musique" hidden>Durée des extraits
+          <select id="duree"><option value="20">20 s</option><option value="30" selected>30 s</option><option value="45">45 s</option><option value="60">60 s</option></select>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="principal" type="submit" id="lancer">Lancer</button>
+        <span class="aide" id="aide-formulaire">La vidéo est téléchargée, transcrite puis découpée en extraits à relire. Une notification arrive quand c'est prêt.</span>
+      </div>
+      <p class="message erreur" id="erreur-formulaire" hidden></p>
+    </form>
+    <div class="alerte" id="alerte-services" hidden></div>
+  </section>
+
+  <h2 class="titre-liste">Projets</h2>
+  <div id="projets"><p class="meta">Chargement...</p></div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const echap = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const choix = { type: 'parole', langue: 'fr', cadrage: 'flou', vue: 'pianoroll' };
+
+async function api(url, options = {}) {
+  const r = await fetch(url, options);
+  if (r.status === 401) { location.href = '/connexion?suite=' + encodeURIComponent(location.pathname); throw new Error('Connexion requise'); }
+  const rep = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(rep.erreur || `Erreur ${r.status}`);
+  return rep;
+}
+
+document.querySelectorAll('.choix[data-champ]').forEach((zone) => zone.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  choix[zone.dataset.champ] = b.dataset.val;
+  zone.querySelectorAll('button').forEach((x) => x.classList.toggle('actif', x === b));
+  document.querySelectorAll('[data-si]').forEach((el) => { el.hidden = el.dataset.si !== choix.type; });
+}));
+
+$('onglets').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  $('onglets').querySelectorAll('button').forEach((x) => x.classList.toggle('actif', x === b));
+  $('formulaire').hidden = b.dataset.onglet !== 'youtube';
+  $('formulaire-ecran').hidden = b.dataset.onglet !== 'ecran';
+});
+
+$('formulaire-ecran').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = $('fichier-ecran').files[0]; if (!f) return;
+  $('erreur-ecran').hidden = true; $('envoyer-ecran').disabled = true; $('barre-envoi').hidden = false;
+  const params = new URLSearchParams({ titre: $('titre-ecran').value.trim(), vue: choix.vue, nom: f.name, recette: $('recette-ecran').value });
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/ecran?' + params);
+  xhr.upload.onprogress = (ev) => {
+    if (!ev.lengthComputable) return;
+    $('barre-envoi').firstElementChild.style.width = `${Math.round(100 * ev.loaded / ev.total)}%`;
+    $('aide-ecran').textContent = `Envoi… ${Math.round(100 * ev.loaded / ev.total)} %`;
+  };
+  xhr.onload = () => {
+    $('envoyer-ecran').disabled = false; $('barre-envoi').hidden = true;
+    let rep = {}; try { rep = JSON.parse(xhr.responseText); } catch (_) {}
+    if (xhr.status >= 200 && xhr.status < 300) { location.href = '/projet/' + encodeURIComponent(rep.id); return; }
+    $('erreur-ecran').textContent = rep.erreur || `Erreur ${xhr.status}`; $('erreur-ecran').hidden = false;
+    $('aide-ecran').textContent = '';
+  };
+  xhr.onerror = () => { $('envoyer-ecran').disabled = false; $('barre-envoi').hidden = true; $('erreur-ecran').textContent = 'Envoi interrompu.'; $('erreur-ecran').hidden = false; };
+  xhr.send(f);
+});
+
+$('formulaire').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('erreur-formulaire').hidden = true;
+  $('lancer').disabled = true;
+  try {
+    await api('/api/projets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      lien: $('lien').value.trim(), type: choix.type, langue: choix.langue, cadrage: choix.cadrage,
+      nombre: Number($('nombre').value), dureeMorceau: Number($('duree').value) }) });
+    $('lien').value = '';
+    charger();
+  } catch (err) {
+    $('erreur-formulaire').textContent = err.message; $('erreur-formulaire').hidden = false;
+  } finally { $('lancer').disabled = false; }
+});
+
+function etatProjet(p) {
+  if (p.type === 'ecran' && ['attente', 'analyse'].includes(p.analyseEcran)) return '<span class="pastille rendu"><span class="rond"></span>Analyse de l\'écran</span>';
+  if (p.type === 'ecran') return p.prets ? (p.envoyes ? 'Vidéo prête · dans Postiz' : 'Vidéo prête') : 'À régler';
+  if (p.etat === 'erreur') return `<span class="pastille erreur">Erreur</span> <span class="erreur-texte">${echap(p.erreur)}</span>`;
+  if (p.etat !== 'a_relire') return `<span class="pastille rendu"><span class="rond"></span>${echap(p.etape || p.etat)}${p.avancement ? ' · ' + echap(p.avancement) : ''}</span>`;
+  const morceaux = [`${p.clips} extrait${p.clips > 1 ? 's' : ''}`];
+  if (p.aRelire) morceaux.push(`${p.aRelire} à relire`);
+  if (p.prets) morceaux.push(`${p.prets} prêt${p.prets > 1 ? 's' : ''}`);
+  if (p.envoyes) morceaux.push(`${p.envoyes} dans Postiz`);
+  return morceaux.join(' · ');
+}
+
+let minuterie = null;
+async function charger() {
+  clearTimeout(minuterie);
+  let liste;
+  try { liste = await api('/api/projets'); } catch (e) { return; }
+  const zone = $('projets');
+  if (!liste.length) zone.innerHTML = '<p class="meta">Aucun projet pour le moment : colle un lien YouTube ci-dessus.</p>';
+  else zone.innerHTML = liste.map((p) => `
+    <div class="projet">
+      <div class="infos">
+        <div class="titre">${echap(p.titre)}</div>
+        <div class="meta">${new Date(p.creeLe * 1000).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}
+          · ${p.type === 'ecran' ? (p.vueEcran === 'partition' ? 'Partition' : 'Piano roll') : p.type === 'musique' ? 'Morceau' : 'Vidéo parlée'} · ${etatProjet(p)}</div>
+      </div>
+      ${p.etat === 'erreur' ? `<button data-relancer="${echap(p.id)}">Relancer</button>` : ''}
+      ${p.etat === 'a_relire' ? `<a href="/projet/${encodeURIComponent(p.id)}"><button class="principal">Ouvrir</button></a>` : ''}
+      ${['a_relire', 'erreur', 'attente'].includes(p.etat) ? `<button class="discret" data-supprimer="${echap(p.id)}">Supprimer</button>` : ''}
+    </div>`).join('');
+  if (liste.some((p) => !['a_relire', 'erreur'].includes(p.etat) || ['attente', 'analyse'].includes(p.analyseEcran))) minuterie = setTimeout(charger, 3000);
+}
+
+document.addEventListener('click', async (e) => {
+  const sup = e.target.dataset.supprimer, rel = e.target.dataset.relancer;
+  try {
+    if (sup && confirm('Supprimer ce projet, ses vidéos et ses couvertures ? La vidéo d\'origine reste dans MeTube.')) {
+      await api(`/api/projets/${encodeURIComponent(sup)}`, { method: 'DELETE' }); charger();
+    }
+    if (rel) { await api(`/api/projets/${encodeURIComponent(rel)}/relancer`, { method: 'POST' }); charger(); }
+  } catch (err) { alert(err.message); }
+});
+
+(async () => {
+  const r = await api('/api/reglages');
+  $('version').textContent = /^\d/.test(r.version) ? 'v' + r.version : r.version;
+  const manque = [];
+  if (!r.services.metube) manque.push('MeTube (CLIPS_METUBE_URL)');
+  if (!r.services.whisper) manque.push('Whisper (CLIPS_WHISPER_URL)');
+  if (!r.services.gemini) manque.push('Gemini (CLIPS_GEMINI_CLE)');
+  if (!r.services.postiz) manque.push('Postiz (CLIPS_POSTIZ_URL et CLIPS_POSTIZ_CLE)');
+  if (manque.length) { $('alerte-services').hidden = false; $('alerte-services').textContent = 'À configurer dans le compose : ' + manque.join(', ') + '.'; }
+})();
+charger();
+
+// recettes de montage proposées à la création d'un projet partition / piano roll
+fetch('/api/recettes').then((r) => (r.ok ? r.json() : [])).then((l) => {
+  if (!l.length) return;
+  const sel = document.getElementById('recette-ecran');
+  for (const r of l) { const o = document.createElement('option'); o.value = r.id; o.textContent = r.nom; sel.appendChild(o); }
+  document.getElementById('champ-recette').hidden = false;
+}).catch(() => {});
+</script>
+</body>
+</html>

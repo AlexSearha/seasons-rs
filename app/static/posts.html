@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Posts · Seasons Clips</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/posts.css">
+</head>
+<body>
+<header class="entete">
+  <h1>Seasons Clips</h1>
+  <nav class="nav-app"><a href="/">Vidéos</a><a href="/posts" class="actif">Posts</a></nav>
+  <form method="post" action="/deconnexion"><button class="discret" type="submit">Se déconnecter</button></form>
+</header>
+<main class="page-posts">
+  <div class="actions-posts">
+    <button class="principal" id="b-nouveau">Nouveau post vide</button>
+    <span style="flex:1"></span>
+    <button id="b-importer">Importer un modèle Canva (.pptx)</button>
+    <input type="file" id="fichier-pptx" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden>
+  </div>
+  <p class="message" id="msg" hidden></p>
+  <div class="dossiers" id="dossiers"></div>
+  <h2>Modèles <small class="aide" style="text-transform:none;letter-spacing:0;font-weight:400">la base de tes posts : « Nouveau post » en fait une copie que tu nommes</small></h2>
+  <div class="grille-posts" id="modeles"></div>
+  <h2>Posts</h2>
+  <div class="grille-posts" id="posts"></div>
+</main>
+
+<dialog class="fenetre" id="dlg" style="width:min(480px,96vw)">
+  <form method="dialog" id="dlg-form">
+    <div class="tete"><h2 id="dlg-titre"></h2><button class="discret" type="button" data-fermer>Fermer</button></div>
+    <div class="corps">
+      <p class="aide" id="dlg-aide" style="margin:0"></p>
+      <label class="ch">Nom<input type="text" id="dlg-nom" maxlength="120" required autocomplete="off"></label>
+      <label class="ch">Dossier (facultatif)<input type="text" id="dlg-dossier" maxlength="60" list="liste-dossiers" autocomplete="off" placeholder="ex. 1871, Teasers, Coulisses"></label>
+      <datalist id="liste-dossiers"></datalist>
+      <div class="ligne" id="dlg-format" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <label class="ch">Format<select id="format-nouveau">
+          <option value="4:5">Carrousel 4:5</option><option value="1:1">Carré 1:1</option>
+          <option value="9:16">Story 9:16</option><option value="16:9">Paysage 16:9</option></select></label>
+        <label class="ch">Slides<select id="pages-nouveau">
+          <option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option>
+          <option value="5">5</option><option value="6">6</option><option value="8">8</option><option value="10">10</option></select></label>
+      </div>
+    </div>
+    <div class="pied"><span class="message" id="dlg-msg"></span>
+      <button type="button" id="dlg-editer">Ouvrir dans l'éditeur</button>
+      <button type="submit" class="principal" id="dlg-ok"></button></div>
+  </form>
+</dialog>
+
+<script src="/static/konva.min.js"></script>
+<script src="/static/moteur-post.js"></script>
+<script>
+(() => {
+  const M = window.MoteurPost, E = M.echap, $ = (id) => document.getElementById(id);
+  const msg = (t, erreur) => { $('msg').hidden = !t; $('msg').textContent = t || ''; $('msg').classList.toggle('erreur', !!erreur); };
+  const telephone = () => matchMedia('(max-width: 860px)').matches;
+  let tous = [], filtre = localStorage.getItem('clips-posts-dossier') || '';
+  const etatPub = (p) => {
+    if (!p || !p.statut) return '';
+    if (p.statut === 'envoi') return ' · <span class="pastille rendu"><span class="rond"></span>Envoi</span>';
+    if (p.statut === 'erreur') return ' · <span class="pastille erreur">Erreur d\'envoi</span>';
+    const q = p.date ? new Date(p.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : '';
+    return ` · <span class="pastille pret">${p.mode === 'schedule' ? 'Programmé ' + q : p.mode === 'now' ? 'Publié' : 'Brouillon Postiz ' + q}</span>`;
+  };
+  function carte(d) {
+    const mini = d.miniature ? `background-image:url('/api/posts/${d.id}/miniature.jpg?r=${d.revision}')` : '';
+    const modele = d.type === 'modele';
+    const source = !modele && d.modeleId ? tous.find((x) => x.id === d.modeleId) : null;
+    return `<div class="carte-post">
+      <a class="mini" href="/posts/${d.id}${!modele && d.zones && telephone() ? '/remplir' : ''}" style="${mini};aspect-ratio:${d.largeur} / ${d.hauteur}">${d.pages > 1 ? `<span class="nb">${d.pages} slides</span>` : ''}</a>
+      <div class="infos"><div class="titre" title="${E(d.nom)}">${E(d.nom)}</div>
+        <div class="meta">${d.dossier && !filtre ? `<span class="pastille">${E(d.dossier)}</span> ` : ''}${new Date(d.modifieLe * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}${modele && d.zones ? ` · ${d.zones} zone${d.zones > 1 ? 's' : ''} à remplir` : ''}${source ? ` · d'après « ${E(source.nom)} »` : ''}${etatPub(d.publication)}</div></div>
+      <div class="acts">${modele
+        ? `<button class="principal" data-nouveau="${d.id}">Nouveau post</button><a href="/posts/${d.id}"><button>Modifier le modèle</button></a>`
+        : `<a href="/posts/${d.id}"><button class="principal">Ouvrir</button></a>${d.zones ? `<a href="/posts/${d.id}/remplir"><button>Remplir</button></a>` : ''}`}
+        <button data-ranger="${d.id}">Renommer, ranger</button>
+        <button data-dupliquer="${d.id}">Dupliquer</button>${modele ? '' : `<button data-en-modele="${d.id}">En faire un modèle</button>`}
+        <button class="discret" data-supprimer="${d.id}" data-nom="${E(d.nom)}">Supprimer</button></div></div>`;
+  }
+  const dossiers = () => [...new Set(tous.map((d) => d.dossier).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
+  function afficher() {
+    const ds = dossiers();
+    if (filtre && filtre !== '-' && !ds.includes(filtre)) filtre = '';
+    const sans = tous.filter((d) => !d.dossier).length;
+    $('dossiers').innerHTML = ds.length ? [['', `Tout (${tous.length})`], ...ds.map((x) => [x, `${x} (${tous.filter((d) => d.dossier === x).length})`]), ...(sans ? [['-', `Sans dossier (${sans})`]] : [])]
+      .map(([v, l]) => `<button class="${v === filtre ? 'actif' : ''}" data-filtre="${E(v)}">${E(l)}</button>`).join('') : '';
+    $('liste-dossiers').innerHTML = ds.map((x) => `<option value="${E(x)}">`).join('');
+    const vus = tous.filter((d) => !filtre || (filtre === '-' ? !d.dossier : d.dossier === filtre));
+    const modeles = vus.filter((d) => d.type === 'modele'), posts = vus.filter((d) => d.type !== 'modele');
+    $('modeles').innerHTML = modeles.map(carte).join('') || `<div class="vide">${filtre ? 'Aucun modèle dans ce dossier.' : 'Aucun modèle. Importe un modèle Canva (.pptx), ou crée un post puis « En faire un modèle ».'}</div>`;
+    $('posts').innerHTML = posts.map(carte).join('') || `<div class="vide">${filtre ? 'Aucun post dans ce dossier.' : 'Aucun post pour le moment : choisis un modèle et clique sur « Nouveau post ».'}</div>`;
+  }
+  // miniatures manquantes (modèle importé jamais ouvert, post créé depuis lui) : rendues ici, une à une
+  let miniaturesEnCours = false;
+  async function miniatures() {
+    if (miniaturesEnCours) return;
+    miniaturesEnCours = true;
+    for (const r of tous.filter((d) => !d.miniature)) {
+      try {
+        const doc = await M.api(`/api/posts/${r.id}`);
+        const blob = await M.rendreSlide(doc, 0, { largeur: 360, qualite: 0.8 });
+        await fetch(`/api/posts/${r.id}/miniature`, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+        r.miniature = true;
+        const a = document.querySelector(`.carte-post a.mini[href^="/posts/${r.id}"]`);
+        if (a) a.style.backgroundImage = `url('/api/posts/${r.id}/miniature.jpg?r=${Date.now()}')`;
+      } catch (_) { /* pas grave : elle sera faite à la prochaine ouverture */ }
+    }
+    miniaturesEnCours = false;
+  }
+  async function charger() {
+    try { tous = await M.api('/api/posts'); } catch (e) { msg(e.message, true); return; }
+    afficher();
+    miniatures();
+    if (tous.some((d) => d.publication?.statut === 'envoi')) setTimeout(charger, 3000);
+  }
+  $('dossiers').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-filtre]'); if (!b) return;
+    filtre = b.dataset.filtre; localStorage.setItem('clips-posts-dossier', filtre); afficher();
+  });
+
+  // fenêtre « nom + dossier » : nouveau post (vide ou depuis un modèle), renommer et ranger, en faire un modèle
+  let action = null;
+  function fenetre(a) {
+    action = a;
+    $('dlg-titre').textContent = a.titre; $('dlg-aide').textContent = a.aide || ''; $('dlg-aide').hidden = !a.aide;
+    $('dlg-nom').value = a.nom || ''; $('dlg-dossier').value = a.dossier ?? (filtre && filtre !== '-' ? filtre : '');
+    $('dlg-format').hidden = !a.format; $('dlg-ok').textContent = a.ok; $('dlg-msg').textContent = '';
+    $('dlg-editer').hidden = !a.editer;
+    $('dlg').showModal(); $('dlg-nom').focus(); $('dlg-nom').select();
+  }
+  $('dlg').addEventListener('click', (e) => { if (e.target.closest('[data-fermer]') || e.target === $('dlg')) $('dlg').close(); });
+  async function valider(editer) {
+    const nom = $('dlg-nom').value.trim(), dossier = $('dlg-dossier').value.trim();
+    if (!nom) { $('dlg-msg').textContent = 'Donne un nom.'; return; }
+    try { await action.faire(nom, dossier, editer); } catch (err) { $('dlg-msg').textContent = err.message; }
+  }
+  $('dlg-form').addEventListener('submit', (e) => { e.preventDefault(); valider(false); });
+  $('dlg-editer').addEventListener('click', () => valider(true));
+
+  $('b-nouveau').addEventListener('click', () => fenetre({
+    titre: 'Nouveau post vide', nom: '', ok: 'Créer', format: true,
+    async faire(nom, dossier) {
+      const d = await M.json('/api/posts', 'POST', { nom, dossier, type: 'post', format: $('format-nouveau').value, pages: Number($('pages-nouveau').value) });
+      location.href = `/posts/${d.id}`;
+    },
+  }));
+  $('b-importer').addEventListener('click', () => $('fichier-pptx').click());
+  $('fichier-pptx').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    msg(`Import de ${f.name}… (les images et les polices sont récupérées, ça peut prendre une minute)`);
+    $('b-importer').disabled = true;
+    try {
+      const r = await M.api('/api/posts/importer?nom=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+      if (filtre && filtre !== '-') await M.json(`/api/posts/${r.doc.id}/ranger`, 'POST', { dossier: filtre });
+      const rap = r.rapport;
+      let t = `Modèle importé : ${rap.slides} slide${rap.slides > 1 ? 's' : ''}, ${rap.calques} calques.`;
+      if (rap.polices.length) t += ` Polices absentes remplacées par Inter : ${rap.polices.join(', ')}.`;
+      if (rap.ignores.length) t += ` Ignoré : ${rap.ignores.join(', ')}.`;
+      msg(t);
+      charger();
+    } catch (err) { msg(err.message, true); }
+    $('b-importer').disabled = false;
+  });
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('.carte-post button'); if (!b) return;
+    const d = tous.find((x) => x.id === (b.dataset.nouveau || b.dataset.ranger || b.dataset.dupliquer || b.dataset.enModele || b.dataset.supprimer));
+    if (!d) return;
+    try {
+      if (b.dataset.nouveau) {
+        fenetre({
+          titre: `Nouveau post depuis « ${d.nom} »`, nom: '', dossier: d.dossier || '', editer: d.zones > 0,
+          aide: d.zones ? `Une copie du modèle, à ton nom. Le modèle ne bouge pas. « Créer et remplir » ouvre le formulaire des ${d.zones} zone${d.zones > 1 ? 's' : ''}.` : 'Une copie du modèle, à ton nom. Le modèle ne bouge pas.',
+          ok: d.zones ? 'Créer et remplir' : 'Créer',
+          async faire(nom, dossier, editer) {
+            const n = await M.json(`/api/posts/${d.id}/dupliquer`, 'POST', { type: 'post', nom, dossier });
+            location.href = d.zones && !editer ? `/posts/${n.id}/remplir` : `/posts/${n.id}`;
+          },
+        });
+      } else if (b.dataset.ranger) {
+        fenetre({
+          titre: 'Renommer, ranger', nom: d.nom, dossier: d.dossier || '', ok: 'Enregistrer',
+          async faire(nom, dossier) { await M.json(`/api/posts/${d.id}/ranger`, 'POST', { nom, dossier }); $('dlg').close(); charger(); },
+        });
+      } else if (b.dataset.enModele) {
+        fenetre({
+          titre: `Faire un modèle de « ${d.nom} »`, nom: `${d.nom} (modèle)`, dossier: d.dossier || '', ok: 'Créer le modèle',
+          aide: 'Une copie rangée avec les modèles. Ensuite, coche « Zone à remplir » sur ce qui change à chaque post.',
+          async faire(nom, dossier) { const n = await M.json(`/api/posts/${d.id}/dupliquer`, 'POST', { type: 'modele', nom, dossier }); location.href = `/posts/${n.id}`; },
+        });
+      } else if (b.dataset.dupliquer) { await M.json(`/api/posts/${d.id}/dupliquer`, 'POST', {}); charger(); }
+      else if (b.dataset.supprimer) {
+        if (!confirm(`Supprimer « ${d.nom} » ? ${d.type === 'modele' ? 'Les posts déjà faits avec ce modèle restent.' : "Ce qui est déjà dans Postiz n'est pas touché."}`)) return;
+        await M.api(`/api/posts/${d.id}`, { method: 'DELETE' }); charger();
+      }
+    } catch (err) { msg(err.message, true); }
+  });
+  charger();
+})();
+</script>
+</body>
+</html>

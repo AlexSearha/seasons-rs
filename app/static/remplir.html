@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Remplir · Seasons Clips</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/posts.css">
+</head>
+<body>
+<header class="entete-post">
+  <a class="retour" href="/posts">‹ Posts</a>
+  <input type="text" id="nom" class="nom-post" maxlength="120" aria-label="Nom du post">
+  <span class="espace"></span>
+  <span class="etat" id="etat"></span>
+</header>
+<main class="page-remplir">
+  <div class="apercu-remplir" id="apercu"><div id="scene-remplir"></div></div>
+  <div class="pages" id="pages-remplir" style="justify-content:center;border-top:0"></div>
+  <p class="aide" style="text-align:center;margin:0 14px" id="aide-apercu">Touche une photo à remplir puis fais-la glisser sur l'aperçu pour la placer.</p>
+  <form class="form-remplir" id="form" onsubmit="return false"></form>
+</main>
+<div class="barre-remplir">
+  <a id="lien-editer" style="display:contents"><button type="button">Éditer</button></a>
+  <button type="button" id="b-exporter">Exporter</button>
+  <button type="button" class="principal" id="b-publier">Envoyer à Postiz</button>
+</div>
+<input type="file" id="fichier-photo" accept="image/*" hidden>
+<script src="/static/konva.min.js"></script>
+<script src="/static/moteur-post.js"></script>
+<script src="/static/publier-post.js"></script>
+<script src="/static/remplir.js"></script>
+</body>
+</html>

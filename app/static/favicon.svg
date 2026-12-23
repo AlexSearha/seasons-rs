@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <clipPath id="barre"><rect x="6" y="26" width="52" height="9" rx="1.5"/></clipPath>
+    <clipPath id="bras"><rect x="6" y="17" width="52" height="9" rx="1.5"/></clipPath>
+  </defs>
+  <!-- clap de cinéma : corps, barre fixe rayée, bras ouvert -->
+  <rect x="6" y="34" width="52" height="25" rx="4" fill="#1c1c1a" stroke="#ecebe6" stroke-width="3"/>
+  <rect x="13" y="42" width="24" height="3.5" rx="1.75" fill="#e07a2e"/>
+  <rect x="13" y="49" width="15" height="3.5" rx="1.75" fill="#9c9a92"/>
+  <g clip-path="url(#barre)">
+    <rect x="6" y="26" width="52" height="9" fill="#ecebe6"/>
+    <g fill="#1c1c1a"><path d="M11 26h7l-6 9H5z"/><path d="M25 26h7l-6 9h-7z"/><path d="M39 26h7l-6 9h-7z"/><path d="M53 26h7l-6 9h-7z"/></g>
+  </g>
+  <g transform="rotate(-14 6 26)">
+    <g clip-path="url(#bras)">
+      <rect x="6" y="17" width="52" height="9" fill="#e07a2e"/>
+      <g fill="#1c1c1a"><path d="M11 17h7l-6 9H5z"/><path d="M25 17h7l-6 9h-7z"/><path d="M39 17h7l-6 9h-7z"/><path d="M53 17h7l-6 9h-7z"/></g>
+    </g>
+  </g>
+  <circle cx="8" cy="26" r="3" fill="#ecebe6" stroke="#1c1c1a" stroke-width="1.5"/>
+</svg>

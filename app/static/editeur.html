@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seasons Clips</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="entete">
+  <a href="/"><button class="discret">Projets</button></a>
+  <h1 id="titre-projet">Chargement...</h1>
+  <span class="etat-sauvegarde" id="sauvegarde"></span>
+</header>
+
+<div class="attente-projet" id="attente-projet" hidden>
+  <div class="panneau"><h2>Préparation en cours</h2><p id="texte-attente"></p><p class="meta">La page s'ouvre toute seule quand les extraits sont prêts.</p></div>
+</div>
+
+<div class="editeur" id="editeur" hidden>
+  <aside class="liste-clips" id="liste-clips"></aside>
+
+  <section class="colonne-apercu">
+    <div class="apercu" id="apercu">
+      <video class="fond" id="video-fond" muted playsinline preload="auto"></video>
+      <video class="principal" id="video" playsinline preload="auto"></video>
+      <div class="sous-titre" id="sous-titre" title="Glisse pour déplacer les sous-titres"><span id="sous-titre-texte"></span></div>
+    </div>
+    <div class="lecture">
+      <button id="lire">Lire</button>
+      <div class="barre" id="barre"><div class="rempli" id="rempli"></div><div id="marques-coupes"></div></div>
+      <span class="temps" id="temps">0:00 / 0:00</span>
+    </div>
+    <div class="frise-titre"><span>Vidéo entière</span><span id="temps-video">0:00</span></div>
+    <div class="frise" id="frise"><div class="curseur-lecture" id="curseur-lecture"></div></div>
+    <div class="nouvel-extrait">
+      <button id="nouvel-extrait">Créer un extrait à partir d'ici</button>
+      <select id="duree-nouvel"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="45">45 s</option><option value="60">60 s</option></select>
+    </div>
+  </section>
+
+  <section class="colonne-reglages">
+    <div class="panneau">
+      <input type="text" id="titre-clip" class="titre-clip" placeholder="Titre de l'extrait">
+      <div class="raison" id="raison"></div>
+    </div>
+
+    <details class="panneau etape" open>
+      <summary><span class="numero">1</span>Extrait et cadrage</summary>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Début</label>
+        <button data-borne="debut" data-pas="-1">-1 s</button><button data-borne="debut" data-pas="-0.2">-0,2</button>
+        <span class="bornes" id="borne-debut"></span>
+        <button data-borne="debut" data-pas="0.2">+0,2</button><button data-borne="debut" data-pas="1">+1 s</button>
+        <button class="discret" id="debut-ici" title="Commencer à la position de lecture">Ici</button>
+      </div>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Fin</label>
+        <button data-borne="fin" data-pas="-1">-1 s</button><button data-borne="fin" data-pas="-0.2">-0,2</button>
+        <span class="bornes" id="borne-fin"></span>
+        <button data-borne="fin" data-pas="0.2">+0,2</button><button data-borne="fin" data-pas="1">+1 s</button>
+        <button class="discret" id="fin-ici" title="Finir à la position de lecture">Ici</button>
+      </div>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Durée</label><span id="duree"></span>
+        <button class="discret" id="bornes-proposees">Revenir à la proposition</button>
+      </div>
+      <div class="cadrage-plan">
+        <div class="titre-plan"><span id="plan-titre">Cadrage</span><span class="aide" id="plan-periode"></span></div>
+        <div class="ligne-reglage">
+          <label class="titre-reglage">Cadrage</label>
+          <span class="choix" id="choix-cadrage"><button data-val="flou">Image entière, fond flouté</button><button data-val="centre">Plein écran</button></span>
+        </div>
+        <div id="reglages-recadrage">
+          <div class="curseur"><label>Horizontal</label><input type="range" id="plan-x" min="-1" max="1" step="0.01"><span id="plan-x-val"></span></div>
+          <div class="curseur"><label>Vertical</label><input type="range" id="plan-y" min="-1" max="1" step="0.01"><span id="plan-y-val"></span></div>
+          <div class="curseur"><label>Zoom</label><input type="range" id="plan-zoom" min="1" max="3" step="0.05"><span id="plan-zoom-val"></span></div>
+          <div class="ligne-reglage"><span class="aide">Astuce : fais glisser l'image dans l'aperçu pour la placer.</span><button class="discret" id="plan-recentrer">Recentrer</button></div>
+        </div>
+        <div class="ligne-reglage coupes">
+          <button id="couper-ici">Couper ici</button>
+          <button class="discret" id="supprimer-coupe">Supprimer cette coupe</button>
+          <span class="aide">Coupe au moment de lecture : la suite peut avoir son propre cadrage.</span>
+        </div>
+      </div>
+    </details>
+
+    <details class="panneau etape" open>
+      <summary><span class="numero">2</span>Sous-titres</summary>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Incruster</label>
+        <span class="choix" id="choix-incrustation"><button data-val="fr">Français</button><button data-val="en">Anglais</button><button data-val="aucune">Aucun</button></span>
+      </div>
+      <div class="onglets">
+        <span class="choix" id="choix-langue"><button data-val="fr">Texte français</button><button data-val="en">Texte anglais</button></span>
+        <span class="aide">Clique sur un horaire pour y aller</span>
+      </div>
+      <div class="lignes" id="lignes"></div>
+      <div class="ligne-reglage" style="margin-top:8px"><button id="ajouter-ligne">Ajouter une ligne ici</button></div>
+    </details>
+
+    <details class="panneau etape" id="etape-style" open>
+      <summary><span class="numero">3</span>Style des sous-titres</summary>
+      <p class="aide-etape">Glisse les sous-titres sur l'aperçu pour les placer.</p>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Police</label>
+        <select id="st-police" class="select-police"></select>
+        <span class="choix" id="st-poids"></span>
+      </div>
+      <div class="curseur"><label>Taille</label><input type="range" id="st-taille" min="30" max="130" step="1"><span id="st-taille-val"></span></div>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Couleur</label><input type="color" id="st-couleur">
+        <label class="case"><input type="checkbox" id="st-majuscules"> Majuscules</label>
+      </div>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Lisibilité</label>
+        <span class="choix" id="st-mode"><button data-val="contour">Contour</button><button data-val="fond">Bandeau</button></span>
+      </div>
+      <div class="ligne-reglage" data-mode="contour">
+        <label class="titre-reglage">Contour</label><input type="color" id="st-couleur-contour">
+        <input type="range" id="st-contour" min="0" max="14" step="0.5" style="flex:1"><span id="st-contour-val" class="valeur"></span>
+      </div>
+      <div class="ligne-reglage" data-mode="fond">
+        <label class="titre-reglage">Bandeau</label><input type="color" id="st-couleur-fond">
+        <input type="range" id="st-opacite-fond" min="0.1" max="1" step="0.05" style="flex:1"><span id="st-opacite-val" class="valeur"></span>
+      </div>
+      <div class="curseur"><label>Hauteur</label><input type="range" id="st-y" min="0.04" max="0.97" step="0.005"><span id="st-y-val"></span></div>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Position</label>
+        <span class="choix" id="st-position"><button data-val="0.18">Haut</button><button data-val="0.5">Milieu</button><button data-val="0.72">Bas</button><button data-val="0.9">Tout en bas</button></span>
+      </div>
+      <div class="ligne-reglage liens-style">
+        <button class="discret" id="st-tous">Appliquer à tous les extraits</button>
+        <button class="discret" id="st-defaut">Garder comme style par défaut</button>
+      </div>
+    </details>
+
+    <div class="panneau etape-fixe">
+      <h3><span class="numero">4</span>Vidéo</h3>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Volume</label>
+        <span class="choix" id="choix-volume"><button data-val="harmonise">Harmonisé (−14 LUFS)</button><button data-val="original">D'origine</button></span>
+      </div>
+      <p class="aide" id="volume-aide"></p>
+      <div class="actions">
+        <button class="principal" id="valider">Créer la vidéo</button>
+        <button id="ecarter">Écarter</button>
+        <button class="discret" id="supprimer-extrait" hidden>Supprimer cet extrait</button>
+        <div class="progression" id="progression" hidden><div></div></div>
+      </div>
+      <div class="message" id="message"></div>
+      <div class="message telechargements" id="telechargements"></div>
+    </div>
+
+    <div class="panneau etape-fixe" id="etape-couverture">
+      <h3><span class="numero">5</span>Couverture</h3>
+      <div class="couverture">
+        <div class="colonne-couv">
+          <div class="cadre-couverture">
+            <img id="couv-grande" alt="">
+            <div class="couv-attente" id="couv-attente" hidden><span class="rond"></span>Génération en cours...</div>
+          </div>
+          <div class="legende-couv" id="couv-legende"></div>
+          <div class="actions" id="couv-actions" hidden>
+            <button class="principal" id="couv-choisir">Utiliser comme couverture</button>
+            <a id="couv-telecharger">Télécharger</a>
+            <button class="discret" id="couv-supprimer">Supprimer</button>
+          </div>
+        </div>
+        <div class="reglages-couverture">
+          <div class="sous-etape">
+            <div class="titre-sous-etape">Texte de la couverture</div>
+            <input type="text" id="couv-texte" maxlength="120" placeholder="Laisse vide pour une couverture sans texte">
+            <div class="aide">Proposé à partir de l'extrait : adapte-le si besoin.</div>
+          </div>
+          <div class="sous-etape">
+            <div class="titre-sous-etape">Image d'exemple (le style à imiter)</div>
+            <div class="ligne-vignette">
+              <img id="couv-exemple-img" class="vignette" alt="" hidden>
+              <label class="bouton-fichier"><input type="file" id="couv-exemple" accept="image/jpeg,image/png,image/webp" hidden><span id="couv-exemple-bouton">Choisir une image d'exemple</span></label>
+            </div>
+            <div class="aide">Une affiche, une miniature ou une couverture que tu aimes. Elle reste en place pour les extraits suivants.</div>
+          </div>
+          <div class="sous-etape">
+            <div class="titre-sous-etape">Image à adapter</div>
+            <span class="choix" id="couv-base"><button data-val="video">Une image de l'extrait</button><button data-val="image">Mon image</button></span>
+            <div class="ligne-vignette">
+              <img id="couv-base-img" class="vignette" alt="">
+              <div class="flex1">
+                <div data-base="video">
+                  <input type="range" id="couv-temps" min="0" max="1" step="0.04" style="width:100%">
+                  <div class="aide">Glisse pour choisir l'image (sans les sous-titres).</div>
+                </div>
+                <div data-base="image">
+                  <label class="bouton-fichier"><input type="file" id="couv-fichier" accept="image/jpeg,image/png,image/webp" hidden><span id="couv-fichier-bouton">Importer une image</span></label>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="sous-etape">
+            <div class="titre-sous-etape">Consignes <span class="aide">(facultatif)</span></div>
+            <input type="text" id="couv-consignes" maxlength="500" placeholder="Ex. : texte en bas, ambiance plus sombre, sans le logo">
+          </div>
+          <div class="sous-etape bloc-manuel">
+            <div class="titre-sous-etape">Faire la couverture dans Gemini ou ChatGPT</div>
+            <ol class="etapes-manuel">
+              <li><button class="principal" data-ia="gemini">Préparer pour Gemini</button>
+                <button data-ia="chatgpt">Préparer pour ChatGPT</button>
+                <div class="aide">Télécharge les 2 images et <code>consigne.txt</code>, copie aussi la consigne et ouvre l'IA dans un nouvel onglet.</div></li>
+              <li>Dans l'IA : glisse les 2 images (<code>1-style</code> puis <code>2-a-modifier</code>), colle la consigne
+                (<kbd>Ctrl</kbd>+<kbd>V</kbd>) et envoie. Demande des retouches si besoin, puis télécharge l'image.
+                <details class="voir-consigne"><summary>Voir la consigne</summary>
+                  <textarea id="couv-consigne" readonly rows="9"></textarea>
+                  <button class="discret" id="couv-copier-manuel">Copier</button>
+                </details></li>
+              <li><label class="bouton-fichier principal"><input type="file" id="couv-importer" accept="image/jpeg,image/png,image/webp" hidden><span>Importer ma couverture</span></label>
+                <span class="aide">Recadrée en 9:16 et choisie pour Postiz.</span></li>
+            </ol>
+          </div>
+          <div class="actions" id="couv-bloc-ia" hidden>
+            <button id="couv-generer">Générer avec l'IA (payant)</button>
+            <span class="aide">Environ 20 à 40 secondes par proposition.</span>
+          </div>
+          <div class="message" id="couv-message"></div>
+          <div class="propositions" id="couv-propositions"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panneau etape-fixe" id="etape-publication">
+      <h3><span class="numero">6</span>Brouillon dans Postiz</h3>
+      <div id="zone-textes"></div>
+      <p class="aide-etape" id="publication-verrou">Disponible une fois la vidéo créée.</p>
+      <div id="publication-zone" hidden>
+        <div class="ligne-reglage reseaux" id="reseaux">
+          <label><input type="checkbox" value="instagram"> Instagram</label>
+          <label><input type="checkbox" value="youtube"> YouTube</label>
+          <label><input type="checkbox" value="tiktok"> TikTok</label>
+        </div>
+        <div class="titre-sous-etape">Texte du post</div>
+        <textarea id="description" rows="6" placeholder="Texte du post"></textarea>
+        <div class="aide" id="pub-tags"></div>
+        <div class="ligne-reglage date-publication">
+          <label class="titre-reglage">Date prévue</label>
+          <input type="date" id="pub-date"><input type="time" id="pub-heure" step="300">
+        </div>
+        <div class="aide">Le post reste en brouillon dans Postiz, daté à ce moment-là. Tu le programmes pour de bon depuis Postiz.</div>
+        <div class="aide" id="pub-couverture"></div>
+        <div class="actions" style="margin-top:10px">
+          <button class="principal" id="envoyer-postiz">Envoyer en brouillon</button>
+        </div>
+        <div class="message" id="pub-message"></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script src="/static/textes.js"></script>
+<script src="/static/editeur.js"></script>
+</body>
+</html>
