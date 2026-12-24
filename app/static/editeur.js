@@ -37,7 +37,7 @@ const hexRgba = (h, a) => `rgba(${parseInt(h.slice(1, 3), 16)},${parseInt(h.slic
 // ---------------------------------------------------------------- polices (mêmes fichiers que le rendu final)
 const policesChargees = {};
 const ratios = {};  // hauteur de ligne de chaque police, utilisée par le rendu vidéo (libass)
-const famille = (id, poids) => `Clips ${(catalogue.find((p) => p.id === id) || { nom: id }).nom} ${poids}`;
+const famille = (id, poids) => `Atelier ${(catalogue.find((p) => p.id === id) || { nom: id }).nom} ${poids}`;
 function chargerPolice(id, poids) {
   const cle = `${id}-${poids}`;
   if (!policesChargees[cle]) {
@@ -104,7 +104,7 @@ window.addEventListener('beforeunload', () => { if (Object.keys(enAttente).lengt
 // ---------------------------------------------------------------- chargement
 async function charger() {
   try { projet = await api(`/api/projets/${pid}`); } catch (e) { $('titre-projet').textContent = e.message; return; }
-  document.title = `${projet.titre} - Seasons Clips`;
+  document.title = `${projet.titre} - Seasons Atelier`;
   $('titre-projet').textContent = projet.titre;
   if (projet.etat !== 'a_relire') {
     $('attente-projet').hidden = false;
@@ -863,7 +863,7 @@ function afficherPublication() {
   $('envoyer-postiz').textContent = pub.statut === 'envoye' ? 'Envoyer un nouveau brouillon' : 'Envoyer en brouillon';
   const msg = $('pub-message');
   msg.classList.toggle('erreur', pub.statut === 'erreur');
-  if (!projet.services.postiz) msg.textContent = 'Postiz n\'est pas configuré dans le compose (CLIPS_POSTIZ_URL et CLIPS_POSTIZ_CLE).';
+  if (!projet.services.postiz) msg.textContent = 'Postiz n\'est pas configuré dans le compose (ATELIER_POSTIZ_URL et ATELIER_POSTIZ_CLE).';
   else if (pub.statut === 'envoye') {
     const quand = new Date(pub.dateEnvoyee || pub.date);
     msg.textContent = `${pub.message} Daté du ${quand.toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'short' })}.`;

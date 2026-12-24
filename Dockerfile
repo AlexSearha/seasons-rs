@@ -1,4 +1,4 @@
-# Seasons Clips : image construite par GitHub Actions et publiée sur ghcr.io
+# Seasons Atelier : image construite par GitHub Actions et publiée sur ghcr.io
 FROM python:3.12-slim
 
 RUN apt-get update \
@@ -12,7 +12,7 @@ WORKDIR /app
 COPY app/ /app/
 
 ARG VERSION=dev
-ENV CLIPS_VERSION=$VERSION \
+ENV ATELIER_VERSION=$VERSION \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 

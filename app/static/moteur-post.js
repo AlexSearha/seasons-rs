@@ -11,7 +11,7 @@
   let catalogueCharge = null;
   M.chargerCatalogue = () => (catalogueCharge = catalogueCharge || fetch('/api/polices').then((r) => r.json()).then((l) => { M.catalogue = l; return l; }));
   const nomPolice = (id) => (M.catalogue.find((p) => p.id === id) || { nom: id }).nom;
-  M.famille = (id, poids) => `Clips ${nomPolice(id)} ${poids}`;
+  M.famille = (id, poids) => `Atelier ${nomPolice(id)} ${poids}`;
   M.poidsProche = (id, poids) => {
     const p = M.catalogue.find((x) => x.id === id);
     if (!p) return poids;

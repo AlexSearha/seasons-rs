@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Lance l'image, se connecte, crée un post, l'enregistre, le duplique, le range : s'arrête à la première erreur.
 set -euo pipefail
-IMAGE="${1:-seasons-clips:test}"
-NOM=clips-fumee
+IMAGE="${1:-atelier:test}"
+NOM=atelier-fumee
 docker rm -f $NOM >/dev/null 2>&1 || true
-docker run -d --name $NOM -p 18096:8000 -e CLIPS_UTILISATEUR=essai -e CLIPS_MOT_DE_PASSE='Essai*12345' \
-  -e CLIPS_DONNEES=/tmp/donnees -e CLIPS_URL_PUBLIQUE=http://localhost:18096 "$IMAGE" >/dev/null
+docker run -d --name $NOM -p 18096:8000 -e ATELIER_UTILISATEUR=essai -e ATELIER_MOT_DE_PASSE='Essai*12345' \
+  -e ATELIER_DONNEES=/tmp/donnees -e ATELIER_URL_PUBLIQUE=http://localhost:18096 "$IMAGE" >/dev/null
 trap 'docker logs $NOM | tail -40; docker rm -f $NOM >/dev/null' EXIT
 for i in $(seq 1 40); do curl -sf -o /dev/null localhost:18096/connexion && break; sleep 1; done
 A=(-sf -u 'essai:Essai*12345')
@@ -25,6 +25,7 @@ curl "${A[@]}" -X POST -H 'Content-Type: application/json' -d '{"format":"9:16"}
 N=$(curl "${A[@]}" localhost:18096/api/posts | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
 [ "$N" = 3 ] || { echo "attendu 3 posts, trouvé $N"; exit 1; }
 for f in poster.js moteur-post.js konva.min.js accueil.html; do curl "${A[@]}" -o /dev/null localhost:18096/static/$f; done
+curl "${A[@]}" localhost:18096/connexion | grep -q "Seasons Atelier"
 python3 - <<'PY'
 import urllib.request, base64
 png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAALklEQVR42u3NMQEAMAgAIF0kMxnWWIvg6QMFyOmKCy+OiMVisVgsFovFYrF49wEZiwGaRALO9QAAAABJRU5ErkJggg==")  # image 40 × 30

@@ -1,7 +1,7 @@
 """Titre, description et tags pour les réseaux, proposés par l'IA à partir d'un contexte.
 
 Deux façons de faire :
-- automatique : Gemini (la clé CLIPS_GEMINI_CLE, offre gratuite) renvoie trois propositions, affichées dans l'appli ;
+- automatique : Gemini (la clé ATELIER_GEMINI_CLE, offre gratuite) renvoie trois propositions, affichées dans l'appli ;
 - manuelle : la consigne est copiée pour être collée dans Gemini ou ChatGPT (sur le site, gratuit).
 """
 import services

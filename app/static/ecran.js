@@ -24,7 +24,7 @@ async function charger() {
   [projet, reglagesGlobaux] = await Promise.all([api(`/api/projets/${encodeURIComponent(pid)}`), api('/api/reglages')]);
   clip = clipCourant(projet); numero = clip.n;
   afficherOnglets(); afficherRecettes();
-  document.title = `${projet.titre} · Seasons Clips`;
+  document.title = `${projet.titre} · Seasons Atelier`;
   $('titre-projet').textContent = projet.titre;
   if (projet.analyseEcran.statut === 'pret' && !courbes?.pret) courbes = await api(`/api/projets/${encodeURIComponent(pid)}/ecran/analyse`);
   afficherTout();

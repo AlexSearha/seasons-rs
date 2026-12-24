@@ -9,9 +9,10 @@ from pathlib import Path
 from fastapi import HTTPException
 
 import polices
+from config import env
 
-DONNEES = Path(os.environ.get("CLIPS_DONNEES", "/data")).resolve()
-SOURCES = Path(os.environ.get("CLIPS_SOURCES", "/sources")).resolve()
+DONNEES = Path(env("DONNEES", "/data")).resolve()
+SOURCES = Path(env("SOURCES", "/sources")).resolve()
 COPIES = DONNEES / "sources"
 EXEMPLE_COUVERTURE = DONNEES / "couvertures" / "exemple.jpg"  # image d'exemple, gardée d'un extrait à l'autre
 PROJETS = DONNEES / "projets"

@@ -1,15 +1,28 @@
-# Seasons Clips
+# Seasons Atelier
 
-Création de contenu pour Seasons : clips vidéo 9:16 depuis YouTube ou des captures de partition,
-éditeur de posts (carrousels, stories) avec modèles, envoi à Postiz.
+L'atelier de création de Seasons : clips vidéo 9:16 depuis YouTube ou des captures de partition,
+éditeur de posts (carrousels, stories) avec modèles et dossiers, envoi à Postiz (« socials »).
 
 ## Comment une version arrive sur le NAS
 
-1. Le code est envoyé sur `main` : GitHub construit l'image, lance `tests/fumee.sh` dedans et publie
-   `ghcr.io/<compte>/seasons-clips:main` (pour essayer).
-2. Une étiquette `v0.10.2` publie `ghcr.io/<compte>/seasons-clips:0.10.2` et `:latest`.
-3. Dans Dockge, stack `seasons-clips`, panneau `.env` : `CLIPS_IMAGE_VERSION=0.10.2`, puis **Update**.
+1. Envoi sur `main` : GitHub construit l'image, lance `tests/fumee.sh` dedans et publie
+   `ghcr.io/<compte>/atelier:main` (pour essayer).
+2. Une étiquette `v0.11.1` publie `ghcr.io/<compte>/atelier:0.11.1` et `:latest`.
+3. Dans Dockge, stack `atelier`, panneau `.env` : `ATELIER_IMAGE_VERSION=0.11.1`, puis **Update**.
    Revenir en arrière : remettre l'ancien numéro, **Update**.
+
+## Appliquer une nouvelle version reçue
+
+Version livrée en fichier `.patch`, depuis le dossier du dépôt :
+
+```
+git am "Atelier 0.11.1.patch"
+git tag v0.11.1
+git push
+git push origin v0.11.1
+```
+
+(`git push --follow-tags` n'envoie pas une étiquette créée par `git tag v…` : il faut `git push origin v…`.)
 
 ## Arborescence
 
@@ -18,16 +31,6 @@ Création de contenu pour Seasons : clips vidéo 9:16 depuis YouTube ou des capt
 - `deploiement/` : le compose de la stack Dockge et un exemple de `.env` (aucun secret dans ce dépôt).
 - `tests/fumee.sh` : vérifications de base lancées sur chaque image avant publication.
 
-Les données (projets, posts, médias, polices) vivent dans `/data`, monté depuis `/mnt/vol1/seasons-clips`.
-
-## Appliquer une nouvelle version reçue en fichier .patch
-
-Depuis le dossier du dépôt :
-
-```
-git am "Seasons Clips 0.10.2.patch"
-git tag v0.10.2
-git push --follow-tags
-```
-
-GitHub construit l'image ; quand l'action est verte, mets `CLIPS_IMAGE_VERSION=0.10.2` dans le `.env` de la stack et clique sur **Update**.
+Les réglages sont lus dans `ATELIER_<NOM>` (l'ancien préfixe `CLIPS_` est encore accepté).
+Les données (projets, posts, médias, polices) vivent dans `/data`, monté depuis le dossier du NAS.
+Dans le code, « clip » désigne un extrait vidéo (les routes `/api/projets/…/clips/…` ne changent pas).

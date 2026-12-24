@@ -1,4 +1,4 @@
-"""Seasons Clips : extraits verticaux (Shorts / Reels) à partir d'une vidéo YouTube.
+"""Seasons Atelier : extraits verticaux (Shorts / Reels) à partir d'une vidéo YouTube.
 
 Lien YouTube → MeTube télécharge → Whisper transcrit → Gemini nettoie, traduit et propose des passages
 → relecture dans la page d'édition (sous-titres, style, cadrage) → vidéo 9:16 → couverture → brouillon Postiz daté.
@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 import numpy as np
 
+from config import env
 import analyse
 import couverture
 import ecran
@@ -42,11 +43,11 @@ from stockage import (COPIES, DONNEES, EXEMPLE_COUVERTURE, PROJETS, VERROU, chem
                       trouver_clip)
 
 STATIQUE = Path(__file__).parent / "static"
-UTILISATEUR = os.environ.get("CLIPS_UTILISATEUR", "")
-MOT_DE_PASSE = os.environ.get("CLIPS_MOT_DE_PASSE", "")
+UTILISATEUR = env("UTILISATEUR", "")
+MOT_DE_PASSE = env("MOT_DE_PASSE", "")
 URL_PUBLIQUE = analyse.URL_PUBLIQUE
 DUREE_SESSION = 30 * 86400
-COOKIE = "clips_session"
+COOKIE = "atelier_session"
 
 from contextlib import asynccontextmanager
 
@@ -57,7 +58,7 @@ async def cycle_de_vie(_app):
     yield
 
 
-app = FastAPI(title="Seasons Clips", docs_url=None, redoc_url=None, openapi_url=None, lifespan=cycle_de_vie)
+app = FastAPI(title="Seasons Atelier", docs_url=None, redoc_url=None, openapi_url=None, lifespan=cycle_de_vie)
 
 
 # ---------------------------------------------------------------- connexion
@@ -112,7 +113,7 @@ async def authentification(request: Request, call_next):
     if chemin in PUBLIC:
         return await call_next(request)
     if not UTILISATEUR or not MOT_DE_PASSE:
-        return Response("CLIPS_UTILISATEUR et CLIPS_MOT_DE_PASSE doivent être définis.", 500)
+        return Response("ATELIER_UTILISATEUR et ATELIER_MOT_DE_PASSE doivent être définis.", 500)
     connecte = _jeton_valide(request.cookies.get(COOKIE)) or _basic_ok(request.headers.get("authorization", ""))
     if not connecte:
         if chemin.startswith(("/api/", "/polices/")):
@@ -263,7 +264,7 @@ def metriques_police(pid: str, poids: int):
 @app.get("/api/reglages")
 def voir_reglages():
     return {**reglages(), "exempleCouverture": EXEMPLE_COUVERTURE.exists(), "services": services.etat(),
-            "iaImage": bool(services.GEMINI_IMAGE_CLE), "version": os.environ.get("CLIPS_VERSION", "dev")}
+            "iaImage": bool(services.GEMINI_IMAGE_CLE), "version": env("VERSION", "dev")}
 
 
 @app.put("/api/reglages/{cle}")
@@ -790,7 +791,7 @@ def generer_couverture(pid: str, n: int):
         raise HTTPException(422, "Ajoute d'abord une image d'exemple")
     if not services.GEMINI_IMAGE_CLE:
         raise HTTPException(422, "Génération automatique désactivée : utilise « Préparer le bundle » puis « Importer ma "
-                                 "couverture » (ou renseigne CLIPS_GEMINI_IMAGE_CLE, une clé Gemini payante).")
+                                 "couverture » (ou renseigne ATELIER_GEMINI_IMAGE_CLE, une clé Gemini payante).")
     with VERROU:
         p = lire(pid)
         c = trouver_clip(p, n)
@@ -850,9 +851,9 @@ def consigne_textes(pid: str, n: int):
 
 @app.post("/api/projets/{pid}/clips/{n}/textes")
 def proposer_textes(pid: str, n: int):
-    """Trois propositions de titre, description, hashtags et tags par Gemini (clé gratuite CLIPS_GEMINI_CLE)."""
+    """Trois propositions de titre, description, hashtags et tags par Gemini (clé gratuite ATELIER_GEMINI_CLE)."""
     if not services.GEMINI_CLE:
-        raise HTTPException(422, "Pas de clé Gemini (CLIPS_GEMINI_CLE) : utilise « Copier pour Gemini » ou « pour ChatGPT ».")
+        raise HTTPException(422, "Pas de clé Gemini (ATELIER_GEMINI_CLE) : utilise « Copier pour Gemini » ou « pour ChatGPT ».")
     with VERROU:
         p = lire(pid)
         c = trouver_clip(p, n)
@@ -1001,7 +1002,7 @@ def publier_post(did: str, corps: dict = Body(...)):
         if (doc.get("publication") or {}).get("statut") == "envoi":
             raise HTTPException(409, "Envoi déjà en cours")
         if not services.etat()["postiz"]:
-            raise HTTPException(422, "Postiz n'est pas configuré (CLIPS_POSTIZ_URL et CLIPS_POSTIZ_CLE).")
+            raise HTTPException(422, "Postiz n'est pas configuré (ATELIER_POSTIZ_URL et ATELIER_POSTIZ_CLE).")
         o = posts_publication.nettoyer_options(corps, doc)
         manque = [p for p in o["pages"] if not (posts.dossier_rendus(did) / f"slide-{p}.jpg").exists()]
         if manque:
@@ -1027,7 +1028,7 @@ def consigne_post(did: str, corps: dict = Body(default={})):
 @app.post("/api/posts/{did}/textes")
 def textes_post(did: str, corps: dict = Body(default={})):
     if not services.GEMINI_CLE:
-        raise HTTPException(422, "Pas de clé Gemini (CLIPS_GEMINI_CLE) : utilise « Copier la consigne ».")
+        raise HTTPException(422, "Pas de clé Gemini (ATELIER_GEMINI_CLE) : utilise « Copier la consigne ».")
     doc = posts.lire(did)
     contexte, langue = str(corps.get("contexte") or "")[:3000], str(corps.get("langue") or "fr")
     try:

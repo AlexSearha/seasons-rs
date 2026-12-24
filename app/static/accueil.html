@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Seasons Clips</title>
+<title>Seasons Atelier</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -12,7 +12,7 @@
 </head>
 <body>
 <header class="entete">
-  <h1>Seasons Clips <span class="version" id="version"></span></h1>
+  <h1>Seasons Atelier <span class="version" id="version"></span></h1>
   <nav class="nav-app"><a href="/" class="actif">Vidéos</a><a href="/posts">Posts</a></nav>
   <form method="post" action="/deconnexion"><button class="discret" type="submit">Se déconnecter</button></form>
 </header>
@@ -190,10 +190,10 @@ document.addEventListener('click', async (e) => {
   const r = await api('/api/reglages');
   $('version').textContent = /^\d/.test(r.version) ? 'v' + r.version : r.version;
   const manque = [];
-  if (!r.services.metube) manque.push('MeTube (CLIPS_METUBE_URL)');
-  if (!r.services.whisper) manque.push('Whisper (CLIPS_WHISPER_URL)');
-  if (!r.services.gemini) manque.push('Gemini (CLIPS_GEMINI_CLE)');
-  if (!r.services.postiz) manque.push('Postiz (CLIPS_POSTIZ_URL et CLIPS_POSTIZ_CLE)');
+  if (!r.services.metube) manque.push('MeTube (ATELIER_METUBE_URL)');
+  if (!r.services.whisper) manque.push('Whisper (ATELIER_WHISPER_URL)');
+  if (!r.services.gemini) manque.push('Gemini (ATELIER_GEMINI_CLE)');
+  if (!r.services.postiz) manque.push('Postiz (ATELIER_POSTIZ_URL et ATELIER_POSTIZ_CLE)');
   if (manque.length) { $('alerte-services').hidden = false; $('alerte-services').textContent = 'À configurer dans le compose : ' + manque.join(', ') + '.'; }
 })();
 charger();

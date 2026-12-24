@@ -1032,9 +1032,9 @@
     if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); dupliquer(); return; }
     if (ctrl && e.key.toLowerCase() === 'g') { e.preventDefault(); e.shiftKey ? degrouper() : grouper(); return; }
     if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); choisir(doc.calques.filter((c) => !c.verrou && c.visible !== false).map((c) => c.id)); return; }
-    if (ctrl && e.key.toLowerCase() === 'c') { const cs = selection(); if (cs.length) { try { localStorage.setItem('clips-posts-presse', JSON.stringify(cs)); } catch (_) {} toast(`${cs.length} élément(s) copié(s)`, 1400); } return; }
+    if (ctrl && e.key.toLowerCase() === 'c') { const cs = selection(); if (cs.length) { try { localStorage.setItem('atelier-posts-presse', JSON.stringify(cs)); } catch (_) {} toast(`${cs.length} élément(s) copié(s)`, 1400); } return; }
     if (ctrl && e.key.toLowerCase() === 'v') {
-      let l = null; try { l = JSON.parse(localStorage.getItem('clips-posts-presse') || 'null'); } catch (_) {}
+      let l = null; try { l = JSON.parse(localStorage.getItem('atelier-posts-presse') || 'null'); } catch (_) {}
       if (Array.isArray(l) && l.length) { noter(); sel = []; inserer(cloner(l)); }
       return;
     }

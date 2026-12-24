@@ -12,20 +12,21 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from config import env
 
-METUBE_URL = os.environ.get("CLIPS_METUBE_URL", "").rstrip("/")
-WHISPER_URL = os.environ.get("CLIPS_WHISPER_URL", "").strip()
-WHISPER_CHAMP = os.environ.get("CLIPS_WHISPER_CHAMP", "audio_file")
-GEMINI_CLE = os.environ.get("CLIPS_GEMINI_CLE", "").strip()
-GEMINI_MODELE = os.environ.get("CLIPS_GEMINI_MODELE", "gemini-flash-lite-latest").strip()
-GEMINI_IMAGE_CLE = os.environ.get("CLIPS_GEMINI_IMAGE_CLE", "").strip()  # facultative : clé d'un projet payant, pour les images seulement
-GEMINI_IMAGE_MODELE = os.environ.get("CLIPS_GEMINI_IMAGE_MODELE", "gemini-3.1-flash-image").strip()
-GEMINI_URL = os.environ.get("CLIPS_GEMINI_URL", "https://generativelanguage.googleapis.com").rstrip("/")
-POSTIZ_URL = os.environ.get("CLIPS_POSTIZ_URL", "").rstrip("/")
-POSTIZ_CLE = os.environ.get("CLIPS_POSTIZ_CLE", "").strip()
-YOUTUBE_VISIBILITE = os.environ.get("CLIPS_YOUTUBE_VISIBILITE", "public")
-NTFY_SERVEUR = os.environ.get("CLIPS_NTFY_SERVEUR", "https://ntfy.sh").rstrip("/")
-NTFY_SUJET = os.environ.get("CLIPS_NTFY_SUJET", "").strip()
+METUBE_URL = env("METUBE_URL", "").rstrip("/")
+WHISPER_URL = env("WHISPER_URL", "").strip()
+WHISPER_CHAMP = env("WHISPER_CHAMP", "audio_file")
+GEMINI_CLE = env("GEMINI_CLE", "").strip()
+GEMINI_MODELE = env("GEMINI_MODELE", "gemini-flash-lite-latest").strip()
+GEMINI_IMAGE_CLE = env("GEMINI_IMAGE_CLE", "").strip()  # facultative : clé d'un projet payant, pour les images seulement
+GEMINI_IMAGE_MODELE = env("GEMINI_IMAGE_MODELE", "gemini-3.1-flash-image").strip()
+GEMINI_URL = env("GEMINI_URL", "https://generativelanguage.googleapis.com").rstrip("/")
+POSTIZ_URL = env("POSTIZ_URL", "").rstrip("/")
+POSTIZ_CLE = env("POSTIZ_CLE", "").strip()
+YOUTUBE_VISIBILITE = env("YOUTUBE_VISIBILITE", "public")
+NTFY_SERVEUR = env("NTFY_SERVEUR", "https://ntfy.sh").rstrip("/")
+NTFY_SUJET = env("NTFY_SUJET", "").strip()
 
 
 class ErreurService(Exception):
@@ -97,7 +98,7 @@ def id_youtube(lien: str) -> str | None:
 
 def metube_ajouter(lien: str) -> None:
     if not METUBE_URL:
-        raise ErreurService("Adresse de MeTube manquante (CLIPS_METUBE_URL).")
+        raise ErreurService("Adresse de MeTube manquante (ATELIER_METUBE_URL).")
     corps = json.dumps({"url": lien, "download_type": "video", "codec": "h264", "format": "mp4",
                         "quality": "1080", "auto_start": True}).encode()
     code, rep = _requete(f"{METUBE_URL}/add", corps, {"Content-Type": "application/json"}, "POST", 120)
@@ -150,7 +151,7 @@ def metube_copier(fichier: str, dest: Path) -> None:
 # ---------------------------------------------------------------- Whisper
 def whisper(audio: Path, langue: str) -> list[dict]:
     if not WHISPER_URL:
-        raise ErreurService("Adresse de Whisper manquante (CLIPS_WHISPER_URL).")
+        raise ErreurService("Adresse de Whisper manquante (ATELIER_WHISPER_URL).")
     corps, type_ = _multipart(WHISPER_CHAMP, "audio.mp3", "audio/mpeg", audio.read_bytes())
     params = urllib.parse.urlencode({"task": "transcribe", "language": langue, "output": "json", "encode": "true",
                                      "vad_filter": "true", "response_format": "verbose_json"})
@@ -167,7 +168,7 @@ def whisper(audio: Path, langue: str) -> list[dict]:
 # ---------------------------------------------------------------- Gemini
 def gemini(requete: dict, essais=(0, 20, 45, 90)) -> str:
     if not GEMINI_CLE:
-        raise ErreurService("Clé Gemini manquante (CLIPS_GEMINI_CLE).")
+        raise ErreurService("Clé Gemini manquante (ATELIER_GEMINI_CLE).")
     url = f"{GEMINI_URL}/v1beta/models/{GEMINI_MODELE}:generateContent"
     derniere = ""
     for attente in essais:
@@ -188,7 +189,7 @@ def gemini_image(parts: list, format_: str = "9:16") -> bytes:
     """Génère une image (modèle d'images de Gemini) à partir de textes et d'images. Renvoie les octets de l'image."""
     cle = GEMINI_IMAGE_CLE or GEMINI_CLE
     if not cle:
-        raise ErreurService("Clé Gemini manquante (CLIPS_GEMINI_CLE).")
+        raise ErreurService("Clé Gemini manquante (ATELIER_GEMINI_CLE).")
     url = f"{GEMINI_URL}/v1beta/models/{GEMINI_IMAGE_MODELE}:generateContent"
     # Le nom du réglage du format a changé selon les versions de l'API : on essaie les deux, puis sans réglage.
     configs = [{"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": format_}},
@@ -225,7 +226,7 @@ def gemini_image(parts: list, format_: str = "9:16") -> bytes:
     if code == 429 and ("free_tier" in derniere or "billing" in derniere.lower()):
         raise ErreurService("La génération d'images n'est pas incluse dans l'offre gratuite de Gemini (quota à zéro). "
                             "Active la facturation dans Google AI Studio, ou mets dans le .env une clé d'un projet payant "
-                            "réservée aux images (CLIPS_GEMINI_IMAGE_CLE). Compte quelques centimes par image.")
+                            "réservée aux images (ATELIER_GEMINI_IMAGE_CLE). Compte quelques centimes par image.")
     raise ErreurService(f"Gemini (images) a répondu {code} : {message}")
 
 
@@ -244,7 +245,7 @@ def image_pour_gemini(contenu: bytes, type_: str) -> dict:
 # ---------------------------------------------------------------- Postiz
 def _postiz(chemin, donnees=None, type_="application/json", methode="GET", delai=120):
     if not (POSTIZ_URL and POSTIZ_CLE):
-        raise ErreurService("Postiz n'est pas configuré (CLIPS_POSTIZ_URL et CLIPS_POSTIZ_CLE).")
+        raise ErreurService("Postiz n'est pas configuré (ATELIER_POSTIZ_URL et ATELIER_POSTIZ_CLE).")
     entetes = {"Authorization": POSTIZ_CLE}
     if donnees is not None:
         entetes["Content-Type"] = type_

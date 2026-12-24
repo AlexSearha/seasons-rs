@@ -1,27 +1,28 @@
-# Seasons Clips : stack Dockge. L'image est construite par GitHub (ghcr.io) : pour mettre à jour,
-# change le numéro de version de l'image puis clique sur « Update » dans Dockge.
+# Seasons Atelier : stack Dockge « atelier ». L'image est construite par GitHub (ghcr.io).
+# Mettre à jour : changer ATELIER_IMAGE_VERSION dans le .env, puis « Update ».
 # Les valeurs ${...} viennent du panneau .env de la stack.
 services:
-  seasons-clips:
-    image: ghcr.io/${GITHUB_COMPTE}/seasons-clips:${CLIPS_IMAGE_VERSION:-latest}
-    container_name: seasons-clips
+  atelier:
+    image: ghcr.io/${GITHUB_COMPTE}/atelier:${ATELIER_IMAGE_VERSION:-latest}
+    container_name: atelier
     restart: unless-stopped
     ports:
       - "8096:8000"
     volumes:
-      - /mnt/vol1/seasons-clips:/data
+      # dossier de données sur le NAS (projets, posts, médias, polices)
+      - ${ATELIER_DOSSIER_NAS:-/mnt/vol1/seasons-clips}:/data
     environment:
       TZ: Europe/Paris
-      CLIPS_UTILISATEUR: ${CLIPS_UTILISATEUR}
-      CLIPS_MOT_DE_PASSE: ${CLIPS_MOT_DE_PASSE}
-      CLIPS_URL_PUBLIQUE: ${CLIPS_URL_PUBLIQUE}
-      CLIPS_METUBE_URL: ${CLIPS_METUBE_URL}
-      CLIPS_WHISPER_URL: ${CLIPS_WHISPER_URL}
-      CLIPS_GEMINI_CLE: ${CLIPS_GEMINI_CLE}
-      CLIPS_GEMINI_MODELE: gemini-flash-lite-latest
-      CLIPS_GEMINI_IMAGE_MODELE: gemini-3.1-flash-image
-      CLIPS_GEMINI_IMAGE_CLE: ${CLIPS_GEMINI_IMAGE_CLE:-}
-      CLIPS_POSTIZ_URL: ${CLIPS_POSTIZ_URL}
-      CLIPS_POSTIZ_CLE: ${CLIPS_POSTIZ_CLE}
-      CLIPS_YOUTUBE_VISIBILITE: public
-      CLIPS_NTFY_SUJET: ${CLIPS_NTFY_SUJET}
+      ATELIER_UTILISATEUR: ${ATELIER_UTILISATEUR}
+      ATELIER_MOT_DE_PASSE: ${ATELIER_MOT_DE_PASSE}
+      ATELIER_URL_PUBLIQUE: ${ATELIER_URL_PUBLIQUE}
+      ATELIER_METUBE_URL: ${ATELIER_METUBE_URL}
+      ATELIER_WHISPER_URL: ${ATELIER_WHISPER_URL}
+      ATELIER_GEMINI_CLE: ${ATELIER_GEMINI_CLE}
+      ATELIER_GEMINI_MODELE: gemini-flash-lite-latest
+      ATELIER_GEMINI_IMAGE_MODELE: gemini-3.1-flash-image
+      ATELIER_GEMINI_IMAGE_CLE: ${ATELIER_GEMINI_IMAGE_CLE:-}
+      ATELIER_POSTIZ_URL: ${ATELIER_POSTIZ_URL}
+      ATELIER_POSTIZ_CLE: ${ATELIER_POSTIZ_CLE}
+      ATELIER_YOUTUBE_VISIBILITE: public
+      ATELIER_NTFY_SUJET: ${ATELIER_NTFY_SUJET}

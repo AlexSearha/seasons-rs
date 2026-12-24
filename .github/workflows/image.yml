@@ -1,6 +1,6 @@
 name: Image Docker
 
-# Une étiquette v1.2.3 publie ghcr.io/<compte>/seasons-clips:1.2.3 et :latest.
+# Une étiquette v1.2.3 publie ghcr.io/<compte>/atelier:1.2.3 et :latest.
 # Chaque envoi sur main publie :main (pour essayer avant de faire une version).
 on:
   push:
@@ -31,13 +31,13 @@ jobs:
         with:
           context: .
           load: true
-          tags: seasons-clips:test
+          tags: atelier:test
           build-args: VERSION=${{ steps.v.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Tests de fumée dans l'image
-        run: bash tests/fumee.sh seasons-clips:test
+        run: bash tests/fumee.sh atelier:test
 
       - uses: docker/login-action@v3
         with:
@@ -48,7 +48,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/seasons-clips
+          images: ghcr.io/${{ github.repository_owner }}/atelier
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}

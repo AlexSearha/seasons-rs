@@ -2,7 +2,7 @@
 
 Mode manuel (par défaut, gratuit) : l'appli télécharge l'image d'exemple et l'image à adapter, copie la consigne
 et ouvre Gemini ou ChatGPT, puis tu réimportes l'image obtenue.
-Mode automatique (seulement si CLIPS_GEMINI_IMAGE_CLE est renseignée, payant) : trois ingrédients : une image d'exemple (le style à imiter), une image à adapter (une image de l'extrait
+Mode automatique (seulement si ATELIER_GEMINI_IMAGE_CLE est renseignée, payant) : trois ingrédients : une image d'exemple (le style à imiter), une image à adapter (une image de l'extrait
 ou une image importée) et le texte à écrire. Le modèle d'images de Gemini renvoie une proposition,
 recadrée ici au format 9:16 (1080 x 1920).
 """

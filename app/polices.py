@@ -2,7 +2,7 @@
 
 Les fichiers viennent du dépôt officiel google/fonts sur GitHub. Chaque police est
 téléchargée à la première utilisation, puis « figée » dans la graisse choisie et
-renommée « Clips <Nom> <graisse> » : le rendu vidéo (libass), la couverture (Pillow)
+renommée « Atelier <Nom> <graisse> » : le rendu vidéo (libass), la couverture (Pillow)
 et l'aperçu dans le navigateur utilisent ainsi exactement le même fichier.
 """
 import os
@@ -13,9 +13,10 @@ from pathlib import Path
 
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
+from config import env
 
-DEPOT = os.environ.get("CLIPS_POLICES_DEPOT", "https://raw.githubusercontent.com/google/fonts/main").rstrip("/")
-SYSTEME = Path(os.environ.get("CLIPS_DOSSIER_POLICES", "/usr/share/fonts/truetype/dejavu"))
+DEPOT = env("POLICES_DEPOT", "https://raw.githubusercontent.com/google/fonts/main").rstrip("/")
+SYSTEME = Path(env("DOSSIER_POLICES", "/usr/share/fonts/truetype/dejavu"))
 
 # id : (nom, catégorie, {graisse: chemin dans le dépôt}). Un même chemin pour plusieurs graisses = police variable.
 def _var(chemin, *poids):
@@ -73,11 +74,11 @@ def initialiser(dossier: Path) -> None:
     global _dossier
     _dossier = dossier
     (dossier / "sources").mkdir(parents=True, exist_ok=True)
-    (dossier / "pretes").mkdir(parents=True, exist_ok=True)
+    (dossier / "pretes-atelier").mkdir(parents=True, exist_ok=True)
 
 
 def dossier_pretes() -> Path:
-    return _dossier / "pretes"
+    return _dossier / "pretes-atelier"  # polices figées sous le nom « Atelier … »
 
 
 def liste() -> list[dict]:
@@ -97,7 +98,7 @@ def valide(pid: str) -> bool:
 
 def famille(pid: str, poids: int) -> str:
     """Nom de famille de la police figée (le même pour libass, Pillow et le navigateur)."""
-    return f"Clips {CATALOGUE[pid][0]} {poids}"
+    return f"Atelier {CATALOGUE[pid][0]} {poids}"
 
 
 def _telecharger(chemin: str) -> Path:

@@ -17,8 +17,9 @@ from rendu import lignes_depuis_segments, sonder
 from services import ErreurService
 from stockage import COPIES, PROJETS, chemin_source, lire, modifier_projet, nouvelle_couverture, reglages, \
     style_sous_titres, tous_les_projets, VERROU, ecrire
+from config import env
 
-URL_PUBLIQUE = os.environ.get("CLIPS_URL_PUBLIQUE", "").rstrip("/")
+URL_PUBLIQUE = env("URL_PUBLIQUE", "").rstrip("/")
 TAILLE_LOT = 100
 ETAPES = {
     "attente": "En attente",
@@ -57,7 +58,7 @@ def ouvrier() -> None:
                     message = f"{etape.split(' (')[0]} : {message}"
                 print(f"[{pid}] échec : {message}", flush=True)
                 p = modifier_projet(pid, etat="erreur", erreur=message, avancement=None)
-                services.notifier("Seasons Clips : échec", f"{p.get('titre')}\n{message}", f"{URL_PUBLIQUE}/", "warning")
+                services.notifier("Seasons Atelier : échec", f"{p.get('titre')}\n{message}", f"{URL_PUBLIQUE}/", "warning")
             except Exception:
                 pass
 
@@ -112,7 +113,7 @@ def preparer(pid: str) -> None:
                       f"{URL_PUBLIQUE}/projet/{pid}")
 
 
-DECOUPE = float(os.environ.get("CLIPS_WHISPER_DECOUPE", "300"))  # longueur visée d'un morceau envoyé à Whisper (s)
+DECOUPE = float(env("WHISPER_DECOUPE", "300"))  # longueur visée d'un morceau envoyé à Whisper (s)
 
 
 def points_de_coupe(audio: Path, duree: float, longueur: float = DECOUPE) -> list[float]:
