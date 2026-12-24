@@ -7,8 +7,8 @@ L'atelier de création de Seasons : clips vidéo 9:16 depuis YouTube ou des capt
 
 1. Envoi sur `main` : GitHub construit l'image, lance `tests/fumee.sh` dedans et publie
    `ghcr.io/<compte>/atelier:main` (pour essayer).
-2. Une étiquette `v0.11.1` publie `ghcr.io/<compte>/atelier:0.11.1` et `:latest`.
-3. Dans Dockge, stack `atelier`, panneau `.env` : `ATELIER_IMAGE_VERSION=0.11.1`, puis **Update**.
+2. Une étiquette `v0.12.0` publie `ghcr.io/<compte>/atelier:0.12.0` et `:latest`.
+3. Dans Dockge, stack `atelier`, panneau `.env` : `ATELIER_IMAGE_VERSION=0.12.0`, puis **Update**.
    Revenir en arrière : remettre l'ancien numéro, **Update**.
 
 ## Appliquer une nouvelle version reçue
@@ -16,10 +16,10 @@ L'atelier de création de Seasons : clips vidéo 9:16 depuis YouTube ou des capt
 Version livrée en fichier `.patch`, depuis le dossier du dépôt :
 
 ```
-git am "Atelier 0.11.1.patch"
-git tag v0.11.1
+git am "Atelier 0.12.0.patch"
+git tag v0.12.0
 git push
-git push origin v0.11.1
+git push origin v0.12.0
 ```
 
 (`git push --follow-tags` n'envoie pas une étiquette créée par `git tag v…` : il faut `git push origin v…`.)
@@ -32,5 +32,7 @@ git push origin v0.11.1
 - `tests/fumee.sh` : vérifications de base lancées sur chaque image avant publication.
 
 Les réglages sont lus dans `ATELIER_<NOM>` (l'ancien préfixe `CLIPS_` est encore accepté).
+`ATELIER_GIPHY_CLE` (facultatif) active la recherche de stickers GIPHY dans l'éditeur vidéo ; sans elle,
+on peut toujours importer ses propres GIF ou PNG.
 Les données (projets, posts, médias, polices) vivent dans `/data`, monté depuis le dossier du NAS.
 Dans le code, « clip » désigne un extrait vidéo (les routes `/api/projets/…/clips/…` ne changent pas).

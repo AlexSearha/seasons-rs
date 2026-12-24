@@ -66,18 +66,139 @@ function poidsProche(id, poids) {
   return p.poids.reduce((a, b) => (Math.abs(b - poids) < Math.abs(a - poids) ? b : a));
 }
 
-// ---------------------------------------------------------------- sauvegarde automatique
+
+// ---------------------------------------------------------------- passages (même calcul que passages.py)
+// Un extrait peut réunir plusieurs passages de la vidéo, mis bout à bout avec une coupe franche.
+// « source » = temps de la vidéo d'origine, « sortie » = temps de la vidéo finale.
+const passagesDe = (c) => (Array.isArray(c.passages) && c.passages.length >= 2 ? c.passages : [{ debut: c.debut, fin: c.fin }]);
+const dureeC = (c) => passagesDe(c).reduce((s, p) => s + p.fin - p.debut, 0);
+function decalages(c) { let t = 0; return passagesDe(c).map((p) => { const o = t; t += p.fin - p.debut; return o; }); }
+const dansPassage = (c, s) => passagesDe(c).some((p) => s >= p.debut - 1e-6 && s < p.fin - 1e-6);
+const indexPassage = (c, s) => passagesDe(c).findIndex((p) => s >= p.debut - 1e-6 && s < p.fin - 1e-6);
+function versSortie(c, s) {  // hors des passages : le début du passage suivant
+  const ps = passagesDe(c), os = decalages(c);
+  for (let i = 0; i < ps.length; i++) {
+    if (s < ps[i].debut) return os[i];
+    if (s <= ps[i].fin) return os[i] + s - ps[i].debut;
+  }
+  return dureeC(c);
+}
+function versSource(c, u, fin = false) {
+  const ps = passagesDe(c), os = decalages(c);
+  for (let i = 0; i < ps.length; i++) {
+    const l = ps[i].fin - ps[i].debut;
+    if (u < os[i] + l - 1e-6 || (fin && u <= os[i] + l + 1e-6)) return ps[i].debut + Math.max(0, u - os[i]);
+  }
+  return ps[ps.length - 1].fin;
+}
+function morceaux(c, d, f) {  // parties d'un intervalle de la source visibles dans la vidéo finale
+  const os = decalages(c); const res = [];
+  passagesDe(c).forEach((p, i) => { const a = Math.max(d, p.debut), b = Math.min(f, p.fin); if (b > a) res.push([os[i] + a - p.debut, os[i] + b - p.debut]); });
+  return res;
+}
+// Horaires affichés des sous-titres : temps de la vidéo finale, négatif avant l'extrait, au-delà de la durée après.
+function tempsAffiche(c, s) {
+  const ps = passagesDe(c);
+  if (s < ps[0].debut) return s - ps[0].debut;
+  if (s > ps[ps.length - 1].fin) return dureeC(c) + s - ps[ps.length - 1].fin;
+  return versSortie(c, s);
+}
+function tempsSource(c, u, fin = false) {
+  const ps = passagesDe(c); const total = dureeC(c);
+  if (u < 0) return ps[0].debut + u;
+  if (u > total) return ps[ps.length - 1].fin + u - total;
+  return versSource(c, u, fin);
+}
+function appliquerPassages(c, ps) {
+  c.debut = ps[0].debut; c.fin = ps[ps.length - 1].fin;
+  if (ps.length > 1) c.passages = ps; else delete c.passages;
+}
+const arrondi = (x, k = 100) => Math.round(x * k) / k;
+function lireTemps(txt) {  // « 1:02,5 », « 62.5 », « -0:01 »
+  const m = String(txt).trim().replace(',', '.').match(/^(-)?(?:(\d+):)?(\d+(?:\.\d*)?)$/);
+  if (!m) return null;
+  const v = Number(m[2] || 0) * 60 + Number(m[3]);
+  return m[1] ? -v : v;
+}
+
+// ---------------------------------------------------------------- sauvegarde automatique et annuler / rétablir
 let enAttente = {};
 let minuterie = null;
+const CHAMPS_HISTORIQUE = ['titre', 'passages', 'plans', 'lignes', 'lignesRetirees', 'sousTitres', 'langueIncrustee', 'ambiance', 'stickers', 'volume'];
+const historique = {};  // par extrait : { passe, futur, avant, rafale }
+const hist = (n) => historique[n] || (historique[n] = { passe: [], futur: [], avant: null, rafale: null });
+function instantane(c) {
+  const o = {};
+  for (const k of CHAMPS_HISTORIQUE) o[k] = k === 'passages' ? passagesDe(c) : c[k];
+  return JSON.parse(JSON.stringify(o));
+}
+function noterHistorique(c, champs) {
+  if (!Object.keys(champs).some((k) => CHAMPS_HISTORIQUE.includes(k) || k === 'debut' || k === 'fin')) return;
+  const h = hist(c.n);
+  // une « rafale » (curseur qu'on glisse, texte qu'on tape) ne fait qu'une seule étape à annuler
+  if (!h.rafale) { if (h.avant) { h.passe.push(h.avant); if (h.passe.length > 100) h.passe.shift(); } h.futur = []; }
+  clearTimeout(h.rafale);
+  h.rafale = setTimeout(() => { h.rafale = null; const x = projet.clips.find((y) => y.n === c.n); if (x) h.avant = instantane(x); }, 700);
+  afficherHistorique();
+}
+function finirRafale(c) {
+  const h = hist(c.n);
+  if (h.rafale) { clearTimeout(h.rafale); h.rafale = null; h.avant = instantane(c); }
+}
+function afficherHistorique() {
+  const c = clip(); if (!c) return;
+  const h = hist(c.n);
+  $('annuler').disabled = !modifiable(c) || (!h.passe.length && !h.rafale);
+  $('refaire').disabled = !modifiable(c) || !h.futur.length;
+}
+function restaurer(c, snap) {
+  for (const k of CHAMPS_HISTORIQUE) {
+    if (k === 'passages') continue;
+    if (snap[k] === undefined) delete c[k]; else c[k] = JSON.parse(JSON.stringify(snap[k]));
+  }
+  appliquerPassages(c, JSON.parse(JSON.stringify(snap.passages)));
+  for (const k of CHAMPS_HISTORIQUE) {
+    const v = k === 'passages' ? snap.passages : snap[k];
+    if (v !== undefined) enAttente[k] = JSON.parse(JSON.stringify(v));
+    else if (['ambiance', 'stickers', 'lignesRetirees'].includes(k)) enAttente[k] = k === 'ambiance' ? { preset: 'aucune' } : [];
+  }
+  clearTimeout(minuterie); minuterie = setTimeout(envoyer, 0);
+  $('sauvegarde').textContent = 'Modifications...';
+  afficherListe(); afficherClip();
+}
+function annuler() {
+  const c = clip(); if (!c || !modifiable(c)) return;
+  finirRafale(c);
+  const h = hist(c.n);
+  if (!h.passe.length) return;
+  h.futur.push(instantane(c));
+  const snap = h.passe.pop();
+  restaurer(c, snap); h.avant = instantane(c);
+  afficherHistorique();
+}
+function refaire() {
+  const c = clip(); if (!c || !modifiable(c)) return;
+  finirRafale(c);
+  const h = hist(c.n);
+  if (!h.futur.length) return;
+  h.passe.push(instantane(c));
+  restaurer(c, h.futur.pop()); h.avant = instantane(c);
+  afficherHistorique();
+}
+$('annuler').addEventListener('click', annuler);
+$('refaire').addEventListener('click', refaire);
+
 function sauver(champs, immediat = false) {
   const c = clip();
   if (!c) return;
+  noterHistorique(c, champs);
   for (const [k, v] of Object.entries(champs)) {
-    if (v && typeof v === 'object' && !Array.isArray(v) && c[k] && typeof c[k] === 'object' && !['lignes'].includes(k)) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && c[k] && typeof c[k] === 'object' && !['lignes', 'ambiance'].includes(k)) {
       c[k] = { ...c[k], ...v };
       enAttente[k] = { ...(enAttente[k] || {}), ...v };
     } else { c[k] = v; enAttente[k] = v; }
   }
+  if ('passages' in champs) delete enAttente.debut, delete enAttente.fin;
   $('sauvegarde').textContent = 'Modifications...';
   clearTimeout(minuterie);
   minuterie = setTimeout(envoyer, immediat ? 0 : 600);
@@ -91,7 +212,12 @@ async function envoyer() {
     const c = projet.clips.find((x) => x.n === n);
     if (c) {
       c.statut = rep.statut; c.message = rep.message; c.couverture = { ...rep.couverture, ...(enAttente.couverture || {}) };
-      if (('debut' in champs || 'fin' in champs) && !Object.keys(enAttente).length) { c.lignes = rep.lignes; if (n === actif) afficherLignes(); }
+      if (('debut' in champs || 'fin' in champs || 'passages' in champs) && !Object.keys(enAttente).length) {
+        // le serveur complète les sous-titres de la partie ajoutée et recale les stickers
+        c.lignes = rep.lignes; c.stickers = rep.stickers;
+        appliquerPassages(c, rep.passages && rep.passages.length > 1 ? rep.passages : [{ debut: rep.debut, fin: rep.fin }]);
+        if (n === actif) { afficherLignes(); afficherPistes(); afficherStickers(); }
+      }
     }
     $('sauvegarde').textContent = 'Enregistré';
     afficherListe(); afficherStatut();
@@ -99,7 +225,20 @@ async function envoyer() {
     $('sauvegarde').textContent = 'Échec de l\'enregistrement : ' + e.message;
   }
 }
+const vider = async () => { clearTimeout(minuterie); if (Object.keys(enAttente).length) await envoyer(); };
 window.addEventListener('beforeunload', () => { if (Object.keys(enAttente).length) envoyer(); });
+
+// ---------------------------------------------------------------- petits messages (avec « Annuler »)
+let minuterieToast = null;
+function toast(texte, action = null, fn = null, duree = 8000) {
+  $('toast-texte').textContent = texte;
+  const b = $('toast-action');
+  b.hidden = !action; b.textContent = action || '';
+  b.onclick = () => { $('toast').hidden = true; if (fn) fn(); };
+  $('toast').hidden = false;
+  clearTimeout(minuterieToast);
+  minuterieToast = setTimeout(() => { $('toast').hidden = true; }, duree);
+}
 
 // ---------------------------------------------------------------- chargement
 async function charger() {
@@ -133,53 +272,411 @@ function choisir(n) {
   history.replaceState(null, '', `#${n}`);
   const c = clip();
   langueVue = c.langueIncrustee === 'en' ? 'en' : 'fr';
-  propositionVue = null;
+  propositionVue = null; passageEdite = 0; stickerChoisi = null;
+  const h = hist(n); if (!h.avant) h.avant = instantane(c);
+  $('apercu-exact').hidden = true;
   afficherListe(); afficherClip();
   allerA(c.debut);
 }
 
-// ---------------------------------------------------------------- affichage général
+// ---------------------------------------------------------------- liste des extraits : sélection multiple, menu
+const selection = new Set();
+const trouver = (n) => projet.clips.find((c) => c.n === n);
+function ordreListe() {
+  return [...projet.clips.filter((c) => c.statut !== 'ecarte'), ...projet.clips.filter((c) => c.statut === 'ecarte')].map((c) => c.n);
+}
 function afficherFrise() {
   const d = projet.duree || 1;
-  const blocs = projet.clips.map((c) => `<div class="bloc ${c.n === actif ? 'actif' : ''} ${c.statut === 'pret' ? 'pret' : ''} ${c.statut === 'ecarte' ? 'ecarte' : ''}"
-    data-clip="${c.n}" title="${echap(c.titre)}" style="left:${(c.debut / d) * 100}%;width:${Math.max(0.4, ((c.fin - c.debut) / d) * 100)}%"></div>`).join('');
+  const blocs = projet.clips.flatMap((c) => passagesDe(c).map((p) => `<div class="bloc ${c.n === actif ? 'actif' : ''} ${c.statut === 'pret' ? 'pret' : ''}
+    ${c.statut === 'ecarte' ? 'ecarte' : ''} ${selection.has(c.n) ? 'choisi' : ''}" data-clip="${c.n}" title="${echap(c.titre)}"
+    style="left:${(p.debut / d) * 100}%;width:${Math.max(0.4, ((p.fin - p.debut) / d) * 100)}%"></div>`)).join('');
   $('frise').innerHTML = blocs + '<div class="curseur-lecture" id="curseur-lecture"></div>';
 }
-
+function carte(c) {
+  const pub = c.publication || {};
+  const etat = pub.statut === 'envoye' ? '<span class="pastille pret">Dans Postiz</span>' : `<span class="pastille ${c.statut}">${STATUTS[c.statut] || c.statut}</span>`;
+  const nb = passagesDe(c).length;
+  return `<div class="carte ${c.n === actif ? 'actif' : ''} ${selection.has(c.n) ? 'choisie' : ''} ${c.statut === 'ecarte' ? 'ecarte' : ''}" data-clip="${c.n}">
+    <label class="case-carte" title="Choisir plusieurs extraits"><input type="checkbox" ${selection.has(c.n) ? 'checked' : ''}></label>
+    <div class="corps-carte">
+      <div class="titre">${echap(c.titre)}</div>
+      <div class="meta"><span>${Math.round(dureeC(c))} s</span>${nb > 1 ? `<span class="nb-passages">${nb} passages</span>` : ''}${c.manuel ? '<span class="manuel">à la main</span>' : c.note ? `<span>note ${c.note}/10</span>` : ''}${etat}</div>
+    </div>
+    <button class="discret bouton-menu" data-menu="${c.n}" title="Actions sur cet extrait">⋯</button>
+  </div>`;
+}
 function afficherListe() {
   afficherFrise();
-  $('liste-clips').innerHTML = projet.clips.map((c) => {
-    const pub = c.publication || {};
-    const etat = pub.statut === 'envoye' ? '<span class="pastille pret">Dans Postiz</span>' : `<span class="pastille ${c.statut}">${STATUTS[c.statut] || c.statut}</span>`;
-    return `<div class="carte ${c.n === actif ? 'actif' : ''} ${c.statut === 'ecarte' ? 'ecarte' : ''}" data-clip="${c.n}">
-      <div class="titre">${echap(c.titre)}</div>
-      <div class="meta"><span>${Math.round(c.fin - c.debut)} s</span>${c.manuel ? '<span class="manuel">à la main</span>' : c.note ? `<span>note ${c.note}/10</span>` : ''}${etat}</div>
-    </div>`;
-  }).join('');
+  for (const n of [...selection]) if (!trouver(n)) selection.delete(n);
+  const gardes = projet.clips.filter((c) => c.statut !== 'ecarte'), ecartes = projet.clips.filter((c) => c.statut === 'ecarte');
+  $('cartes').innerHTML = gardes.map(carte).join('') || '<div class="vide">Tous les extraits sont écartés : ouvre « Écartés » plus bas pour en remettre.</div>';
+  $('cartes-ecartees').innerHTML = ecartes.map(carte).join('');
+  $('ecartes').hidden = !ecartes.length;
+  $('ecartes-titre').textContent = `Écartés (${ecartes.length})`;
+  if (ecartes.some((c) => c.n === actif)) $('ecartes').open = true;
+  const nb = selection.size;
+  $('liste-clips').classList.toggle('mode-selection', nb > 0);
+  $('barre-selection').hidden = !nb;
+  $('aide-liste').hidden = nb > 0;
+  $('sel-nombre').textContent = `${nb} extrait${nb > 1 ? 's' : ''} choisi${nb > 1 ? 's' : ''}`;
+  $('sel-reunir').disabled = nb < 2;
+  $('sel-reunir').title = nb < 2 ? 'Choisis au moins deux extraits' : 'Les passages sont mis bout à bout, dans l\'ordre de la vidéo, coupe franche entre eux';
+}
+function basculer(n) {
+  if (selection.has(n)) selection.delete(n); else selection.add(n);
+  afficherListe();
+}
+$('liste-clips').addEventListener('click', (e) => {
+  const m = e.target.closest('[data-menu]');
+  if (m) { e.stopPropagation(); const r = m.getBoundingClientRect(); ouvrirMenu(Number(m.dataset.menu), r.right, r.bottom); return; }
+  const el = e.target.closest('.carte'); if (!el) return;
+  const n = Number(el.dataset.clip);
+  if (e.target.closest('.case-carte')) { if (e.target.tagName === 'INPUT') basculer(n); return; }
+  if (e.ctrlKey || e.metaKey) { if (!selection.size && actif !== n) selection.add(actif); basculer(n); return; }
+  if (e.shiftKey) {
+    const ordre = ordreListe(); const [a, b] = [ordre.indexOf(actif), ordre.indexOf(n)].sort((x, y) => x - y);
+    for (const k of ordre.slice(a, b + 1)) selection.add(k);
+    afficherListe(); return;
+  }
+  if (selection.size) selection.clear();
+  if (n !== actif) choisir(n); else afficherListe();
+});
+$('liste-clips').addEventListener('contextmenu', (e) => {
+  const el = e.target.closest('.carte'); if (!el) return;
+  e.preventDefault(); ouvrirMenu(Number(el.dataset.clip), e.clientX, e.clientY);
+});
+(() => {  // appui long sur écran tactile = menu
+  let minuterieAppui = null, x0 = 0, y0 = 0;
+  $('liste-clips').addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    const el = e.target.closest('.carte'); if (!el) return;
+    x0 = e.clientX; y0 = e.clientY;
+    minuterieAppui = setTimeout(() => ouvrirMenu(Number(el.dataset.clip), x0, y0), 550);
+  });
+  const stop = () => clearTimeout(minuterieAppui);
+  $('liste-clips').addEventListener('pointerup', stop);
+  $('liste-clips').addEventListener('pointercancel', stop);
+  $('liste-clips').addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) stop(); });
+})();
+let menuOuvertLe = 0;
+function ouvrirMenu(n, x, y) {
+  const groupe = selection.has(n) && selection.size > 1 ? [...selection] : [n];
+  const c = trouver(n);
+  const items = groupe.length > 1
+    ? [['reunir', `Réunir les ${groupe.length} en une vidéo`], ['ecarter', `Écarter les ${groupe.length}`], ['supprimer', `Supprimer les ${groupe.length}`, 'danger']]
+    : [['renommer', 'Renommer'], ['selectionner', selection.has(n) ? 'Retirer de la sélection' : 'Choisir (pour réunir avec d\'autres)'],
+      [c.statut === 'ecarte' ? 'remettre' : 'ecarter', c.statut === 'ecarte' ? 'Remettre dans la liste' : 'Écarter'], ['supprimer', 'Supprimer', 'danger']];
+  const menu = $('menu-contexte');
+  menu.innerHTML = items.map(([a, t, cl]) => `<button data-action="${a}" class="${cl || ''}">${t}</button>`).join('');
+  menu.dataset.groupe = groupe.join(',');
+  menu.hidden = false; menuOuvertLe = performance.now();
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
+}
+const fermerMenu = () => { $('menu-contexte').hidden = true; };
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#menu-contexte')) fermerMenu(); });
+const fermerSiDefile = () => { if (performance.now() - menuOuvertLe > 300) fermerMenu(); };
+window.addEventListener('scroll', fermerSiDefile);
+$('liste-clips').addEventListener('scroll', fermerSiDefile);
+window.addEventListener('resize', fermerMenu);
+$('menu-contexte').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-action]'); if (!b) return;
+  const groupe = $('menu-contexte').dataset.groupe.split(',').map(Number);
+  fermerMenu();
+  const n = groupe[0];
+  ({
+    renommer: () => { if (n !== actif) choisir(n); $('titre-clip').focus(); $('titre-clip').select(); },
+    selectionner: () => basculer(n),
+    ecarter: () => ecarterClips(groupe, true),
+    remettre: () => ecarterClips(groupe, false),
+    supprimer: () => supprimerClips(groupe),
+    reunir: () => reunirClips(groupe),
+  })[b.dataset.action]();
+});
+$('sel-vider').addEventListener('click', () => { selection.clear(); afficherListe(); });
+$('sel-reunir').addEventListener('click', () => reunirClips([...selection]));
+$('sel-ecarter').addEventListener('click', () => ecarterClips([...selection], true));
+$('sel-supprimer').addEventListener('click', () => supprimerClips([...selection]));
+
+async function ecarterClips(ns, ecarter) {
+  await vider();
+  const faits = [];
+  for (const n of ns) {
+    const c = trouver(n);
+    if (!c || !modifiable(c) || (c.statut === 'ecarte') === ecarter) continue;
+    try { Object.assign(c, await api(`/api/projets/${pid}/clips/${n}/${ecarter ? 'ecarter' : 'restaurer'}`, { method: 'POST' })); faits.push(n); }
+    catch (e) { toast(e.message); }
+  }
+  selection.clear(); afficherListe(); afficherClip();
+  if (faits.length) toast(ecarter ? (faits.length > 1 ? `${faits.length} extraits écartés` : 'Extrait écarté') : (faits.length > 1 ? `${faits.length} extraits remis` : 'Extrait remis dans la liste'),
+    'Annuler', () => ecarterClips(faits, !ecarter));
+}
+async function supprimerClips(ns) {
+  await vider();
+  const ordre = ordreListe();
+  const faits = [], bloques = [];
+  for (const n of ns) {
+    const c = trouver(n); if (!c) continue;
+    if (!modifiable(c)) { bloques.push(c); continue; }
+    try { await api(`/api/projets/${pid}/clips/${n}`, { method: 'DELETE' }); faits.push(c); } catch (e) { bloques.push(c); }
+  }
+  projet.clips = projet.clips.filter((c) => !faits.includes(c));
+  selection.clear();
+  if (!projet.clips.length) projet.clips.push(await api(`/api/projets/${pid}/clips`, json('POST', { debut: 0, duree: 30 })));
+  if (!trouver(actif)) {
+    const i = ordre.indexOf(actif);
+    const suivant = [...ordre.slice(i + 1), ...ordre.slice(0, i).reverse()].find((n) => trouver(n));
+    choisir(suivant ?? projet.clips[0].n);
+  } else afficherListe();
+  if (faits.length) {
+    toast(faits.length > 1 ? `${faits.length} extraits supprimés` : `« ${faits[0].titre} » supprimé`, 'Annuler', () => retablirClips(faits.map((c) => c.n)));
+  } else if (bloques.length) toast('Impossible de supprimer un extrait pendant la création de sa vidéo.');
+}
+async function retablirClips(ns) {
+  for (const n of ns) {
+    try { projet.clips.push(await api(`/api/projets/${pid}/clips/${n}/retablir`, { method: 'POST' })); } catch (e) { toast(e.message); }
+  }
+  projet.clips.sort((a, b) => a.n - b.n);
+  if (trouver(ns[0])) choisir(ns[0]); else afficherListe();
+}
+async function reunirClips(ns) {
+  if (ns.length < 2) return;
+  await vider();
+  try {
+    const c = await api(`/api/projets/${pid}/clips/reunir`, json('POST', { ns }));
+    projet.clips.push(c); selection.clear(); choisir(c.n);
+    toast(`Nouvel extrait : ${passagesDe(c).length} passages mis bout à bout. Les originaux restent dans la liste.`, 'Écarter les originaux',
+      () => ecarterClips(ns, true), 12000);
+  } catch (e) { toast(e.message); }
 }
 
+// ---------------------------------------------------------------- affichage général
 function afficherClip() {
   const c = clip();
   const ok = modifiable(c);
   $('titre-clip').value = c.titre;
   $('raison').textContent = c.raison ? `Pourquoi ce passage : ${c.raison}` : '';
-  $('borne-debut').textContent = fmt(c.debut);
-  $('borne-fin').textContent = fmt(c.fin);
-  $('duree').textContent = `${(c.fin - c.debut).toFixed(1)} s`;
   for (const [zone, val] of [['choix-incrustation', c.langueIncrustee], ['choix-langue', langueVue]]) {
     for (const b of $(zone).querySelectorAll('button')) b.classList.toggle('actif', b.dataset.val === val);
   }
   for (const el of document.querySelectorAll('.colonne-reglages details input, .colonne-reglages details select, .colonne-reglages details button, #titre-clip')) {
     el.disabled = !ok;
   }
+  $('apercu').classList.toggle('verrouille', !ok);
   planEdite = indexPlan(video.currentTime);
+  afficherPassages();
   afficherCadrage();
   afficherLignes();
   afficherStyle();
+  afficherAmbiance();
+  afficherStickers();
   afficherStatut();
   afficherCouverture();
   afficherPublication();
+  afficherHistorique();
 }
+function ouvrirEtape(id, el = null) {
+  const d = $(id); d.open = true;
+  (el || d).scrollIntoView({ behavior: 'smooth', block: el ? 'center' : 'start' });
+  if (el) { el.classList.add('eclaire'); setTimeout(() => el.classList.remove('eclaire'), 1200); }
+}
+
+// ---------------------------------------------------------------- passages : bornes, ajout, retrait
+let passageEdite = 0;
+function afficherPassages() {
+  const c = clip(); const ps = passagesDe(c); const ok = modifiable(c);
+  if (passageEdite >= ps.length) passageEdite = ps.length - 1;
+  const p = ps[passageEdite];
+  const plusieurs = ps.length > 1;
+  $('borne-debut').textContent = fmt(p.debut);
+  $('borne-fin').textContent = fmt(p.fin);
+  $('duree').textContent = plusieurs ? `${dureeC(c).toFixed(1)} s au total · ce passage ${(p.fin - p.debut).toFixed(1)} s` : `${dureeC(c).toFixed(1)} s`;
+  $('liste-passages').hidden = !plusieurs;
+  $('liste-passages').innerHTML = ps.map((x, i) => `<button class="${i === passageEdite ? 'actif' : ''}" data-passage="${i}">
+    <b>Passage ${i + 1}</b><small>${fmt(x.debut)} → ${fmt(x.fin)}</small></button>`).join('<span class="coupe-entre" title="Coupe franche">✂</span>');
+  $('titre-passage').closest('.ligne-reglage').hidden = !plusieurs;
+  $('titre-passage').textContent = `Passage ${passageEdite + 1} sur ${ps.length}`;
+  $('aide-passage').textContent = 'Les réglages Début et Fin ci-dessous agissent sur ce passage.';
+  $('passage-retirer').hidden = !plusieurs;
+  $('bornes-proposees').hidden = plusieurs || c.debutPropose === undefined;
+  for (const b of $('liste-passages').querySelectorAll('button')) b.disabled = false;
+  for (const id of ['passage-ajouter', 'passage-retirer']) $(id).disabled = !ok;
+  afficherPistes();
+}
+$('liste-passages').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-passage]'); if (!b) return;
+  passageEdite = Number(b.dataset.passage);
+  allerA(passagesDe(clip())[passageEdite].debut); lectureDansExtrait = true;
+  afficherPassages();
+});
+function changerPassage(k, debut, fin) {
+  const c = clip(); const ps = passagesDe(c).map((p) => ({ ...p }));
+  debut = Math.max(0, arrondi(debut, 10)); fin = Math.min(projet.duree, arrondi(fin, 10));
+  if (ps[k - 1]) debut = Math.max(debut, ps[k - 1].fin + 0.1);
+  if (ps[k + 1]) fin = Math.min(fin, ps[k + 1].debut - 0.1);
+  if (fin - debut < (ps.length > 1 ? 0.5 : 3)) return false;
+  ps[k] = { debut, fin };
+  if (ps.reduce((s, p) => s + p.fin - p.debut, 0) < 3) return false;
+  if (ps.length > 1) { appliquerPassages(c, ps); sauver({ passages: ps }); } else sauver({ debut, fin });
+  afficherPassages(); afficherFrise(); afficherLignes(); afficherCadrage();
+  return true;
+}
+function bornePassage(borne, t) {  // « Ici », touches I et O
+  const c = clip(); if (!modifiable(c)) return;
+  const k = passageEdite; const p = passagesDe(c)[k];
+  const ok = borne === 'debut' ? changerPassage(k, t, p.fin) : changerPassage(k, p.debut, t);
+  if (!ok) toast(borne === 'debut' ? 'Ce début laisserait un passage trop court.' : 'Cette fin laisserait un passage trop court.');
+}
+document.querySelectorAll('[data-borne]').forEach((b) => b.addEventListener('click', () => {
+  const c = clip(); const pas = Number(b.dataset.pas); const k = passageEdite; const p = passagesDe(c)[k];
+  if (b.dataset.borne === 'debut') { changerPassage(k, p.debut + pas, p.fin); allerA(passagesDe(c)[k].debut); }
+  else { changerPassage(k, p.debut, p.fin + pas); const q = passagesDe(c)[k]; allerA(Math.max(q.debut, q.fin - 3)); }
+}));
+$('debut-ici').addEventListener('click', () => bornePassage('debut', video.currentTime));
+$('fin-ici').addEventListener('click', () => bornePassage('fin', video.currentTime));
+$('bornes-proposees').addEventListener('click', () => { const c = clip(); changerPassage(0, c.debutPropose, c.finPropose); allerA(c.debut); });
+$('passage-ajouter').addEventListener('click', () => {
+  const c = clip(); const t = video.currentTime;
+  if (dansPassage(c, t)) {
+    toast('Place d\'abord la lecture hors des passages : clique sur la frise « Vidéo entière » à l\'endroit voulu.');
+    return;
+  }
+  const ps = passagesDe(c).map((p) => ({ ...p }));
+  if (ps.length >= 12) { toast('12 passages au plus par extrait.'); return; }
+  const suivant = ps.find((p) => p.debut > t);
+  const debut = arrondi(t, 10), fin = arrondi(Math.min(t + 10, suivant ? suivant.debut - 0.1 : projet.duree), 10);
+  if (fin - debut < 0.5) { toast('Pas assez de place ici avant le passage suivant.'); return; }
+  ps.push({ debut, fin }); ps.sort((a, b) => a.debut - b.debut);
+  appliquerPassages(c, ps); sauver({ passages: ps });
+  passageEdite = ps.findIndex((p) => p.debut === debut);
+  lectureDansExtrait = true;
+  afficherPassages(); afficherFrise(); afficherLignes(); afficherListe();
+  toast(`Passage ${passageEdite + 1} ajouté (10 s). Règle sa fin avec « Ici » (touche O) ou les boutons de Fin.`);
+});
+$('passage-retirer').addEventListener('click', () => {
+  const c = clip(); const ps = passagesDe(c).filter((p, i) => i !== passageEdite);
+  if (ps.reduce((s, p) => s + p.fin - p.debut, 0) < 3) { toast('L\'extrait doit garder au moins 3 secondes.'); return; }
+  appliquerPassages(c, ps); sauver({ passages: ps });
+  passageEdite = Math.max(0, passageEdite - 1);
+  afficherPassages(); afficherFrise(); afficherLignes(); afficherListe();
+  toast('Passage retiré.', 'Annuler', annuler);
+});
+
+// ---------------------------------------------------------------- frise de l'extrait en pistes (passages, sous-titres, stickers)
+function afficherPistes() {
+  const c = clip(); if (!c) return;
+  const total = dureeC(c) || 1;
+  const pc = (u) => `${(u / total) * 100}%`;
+  const ps = passagesDe(c), os = decalages(c);
+  $('voie-passages').innerHTML = ps.map((p, i) => `<div class="bloc-piste passage ${i === passageEdite ? 'actif' : ''}" data-passage="${i}"
+      style="left:${pc(os[i])};width:${pc(p.fin - p.debut)}" title="Passage ${i + 1} : ${fmt(p.debut)} → ${fmt(p.fin)} dans la vidéo d'origine">
+      <span class="poignee g"></span><span class="etiq">${ps.length > 1 ? `${i + 1} · ` : ''}${fmt(p.debut)} → ${fmt(p.fin)}</span><span class="poignee d"></span></div>`).join('')
+    + os.slice(1).map((o) => `<div class="coupe-passage" style="left:${pc(o)}" title="Coupe franche"></div>`).join('')
+    + plans().slice(1).filter((x) => dansPassage(c, x.t))
+      .map((x) => `<div class="marque-coupe" data-coupe="${x.t}" style="left:${pc(versSortie(c, x.t))}" title="Changement de cadrage à ${fmt(versSortie(c, x.t))}"></div>`).join('');
+  const lignes = lignesVue();
+  $('voie-lignes').classList.toggle('eteinte', c.langueIncrustee === 'aucune');
+  $('voie-lignes').title = c.langueIncrustee === 'aucune' ? 'Aucun sous-titre incrusté (étape 2)' : '';
+  $('voie-lignes').innerHTML = lignes.flatMap((l, i) => morceaux(c, l.debut, l.fin).map(([a, b]) => `<div class="bloc-piste ligne-bloc ${l.texte.trim() ? '' : 'vide'}"
+      data-ligne="${i}" style="left:${pc(a)};width:${pc(b - a)}" title="${fmt(a)} → ${fmt(b)} · ${echap(l.texte)}">
+      <span class="poignee g"></span><span class="etiq">${echap(l.texte) || '(vide)'}</span><span class="poignee d"></span></div>`)).join('')
+    || '<span class="vide-piste">Aucun sous-titre</span>';
+  const st = c.stickers || [];
+  $('voie-stickers').innerHTML = st.map((s) => `<div class="bloc-piste sticker-bloc ${s.id === stickerChoisi ? 'actif' : ''}" data-sticker="${s.id}"
+      style="left:${pc(s.debut)};width:${pc(s.fin - s.debut)}" title="${echap(s.titre || 'Sticker')} : ${fmt(s.debut)} → ${fmt(s.fin)}">
+      <span class="poignee g"></span><span class="etiq"><img src="${urlSticker(s.fichier)}" alt="">${echap(s.titre || 'Sticker')}</span><span class="poignee d"></span></div>`).join('')
+    || '<span class="vide-piste">Aucun sticker · étape 4</span>';
+}
+// Cliquer = aller à cet instant ; glisser un bloc = le déplacer ; glisser un bord = l'allonger ou le raccourcir.
+(() => {
+  let g = null;
+  const borner = (v, a, b) => Math.max(a, Math.min(b, v));
+  $('voies').addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const c = clip(); const r = $('voies').getBoundingClientRect(); const total = dureeC(c);
+    const sParPx = total / r.width;
+    const marque = e.target.closest('.marque-coupe');
+    if (marque) { allerA(Number(marque.dataset.coupe) + 0.05); lectureDansExtrait = true; return; }
+    const bloc = e.target.closest('.bloc-piste');
+    const u0 = borner((e.clientX - r.left) * sParPx, 0, total - 0.02);
+    const mode = e.target.closest('.poignee.g') ? 'g' : e.target.closest('.poignee.d') ? 'd' : 'm';
+    g = { x0: e.clientX, sParPx, total, u0, bouge: false, bloc, mode };
+    if (bloc && bloc.dataset.passage !== undefined) Object.assign(g, { type: 'passage', k: Number(bloc.dataset.passage), orig: { ...passagesDe(c)[Number(bloc.dataset.passage)] } });
+    else if (bloc && bloc.dataset.ligne !== undefined) Object.assign(g, { type: 'ligne', i: Number(bloc.dataset.ligne), orig: { ...lignesVue()[Number(bloc.dataset.ligne)] } });
+    else if (bloc && bloc.dataset.sticker) Object.assign(g, { type: 'sticker', id: bloc.dataset.sticker, orig: { ...(c.stickers || []).find((s) => s.id === bloc.dataset.sticker) } });
+    else g.type = 'lecture';
+    if (!modifiable(c) && g.type !== 'lecture') g.type = 'lecture';
+    if (g.type === 'passage' && g.mode === 'm') g.type = 'lecture';  // un passage se règle par ses bords
+    if (g.type === 'lecture') { allerA(versSource(c, u0)); lectureDansExtrait = true; }
+    else video.pause();
+    $('voies').setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  $('voies').addEventListener('pointermove', (e) => {
+    if (!g) return;
+    const c = clip();
+    const dx = e.clientX - g.x0; if (Math.abs(dx) > 3) g.bouge = true;
+    if (!g.bouge) return;
+    const d = dx * g.sParPx;
+    if (g.type === 'lecture') { allerA(versSource(c, borner(g.u0 + d, 0, g.total - 0.02))); return; }
+    if (g.type === 'passage') {
+      const o = g.orig; const ps = passagesDe(c);
+      const lim = [ps[g.k - 1] ? ps[g.k - 1].fin + 0.1 : 0, ps[g.k + 1] ? ps[g.k + 1].debut - 0.1 : projet.duree];
+      g.nouveau = g.mode === 'g' ? { debut: borner(o.debut + d, lim[0], o.fin - 0.5), fin: o.fin } : { debut: o.debut, fin: borner(o.fin + d, o.debut + 0.5, lim[1]) };
+      g.bloc.querySelector('.etiq').textContent = `${fmt(g.nouveau.debut)} → ${fmt(g.nouveau.fin)}`;
+      g.bloc.classList.add('glisse');
+      allerA(g.mode === 'g' ? g.nouveau.debut : g.nouveau.fin - 0.05);  // on voit l'image de la coupe pendant qu'on règle
+      return;
+    }
+    if (g.type === 'ligne') {
+      const lignes = lignesVue(); const l = lignes[g.i]; const o = g.orig;
+      let a = versSortie(c, o.debut), b = versSortie(c, o.fin);
+      if (g.mode === 'm') { const dd = borner(d, -a, g.total - b); a += dd; b += dd; } else if (g.mode === 'g') a = borner(a + d, 0, b - 0.2); else b = borner(b + d, a + 0.2, g.total);
+      let debut = versSource(c, a), fin = versSource(c, b, true);
+      const avant = lignes[g.i - 1], apres = lignes[g.i + 1];
+      if (avant && debut < avant.fin) { if (g.mode === 'm') fin += avant.fin - debut; debut = avant.fin; }
+      if (apres && fin > apres.debut) { if (g.mode === 'm') debut -= fin - apres.debut; fin = apres.debut; }
+      if (fin - debut < 0.2) return;
+      l.debut = arrondi(debut); l.fin = arrondi(fin);
+      afficherPistes();
+      allerA(g.mode === 'd' ? l.fin - 0.05 : l.debut + 0.05);
+      return;
+    }
+    if (g.type === 'sticker') {
+      const s = (c.stickers || []).find((x) => x.id === g.id); const o = g.orig; if (!s) return;
+      if (g.mode === 'm') { const dd = borner(d, -o.debut, g.total - o.fin); s.debut = arrondi(o.debut + dd); s.fin = arrondi(o.fin + dd); }
+      else if (g.mode === 'g') s.debut = arrondi(borner(o.debut + d, 0, o.fin - 0.2));
+      else s.fin = arrondi(borner(o.fin + d, o.debut + 0.2, g.total));
+      stickerChoisi = s.id;
+      afficherPistes();
+      allerA(versSource(c, g.mode === 'd' ? s.fin - 0.05 : s.debut + 0.05));
+    }
+  });
+  const fin = () => {
+    if (!g) return;
+    const c = clip(); const x = g; g = null;
+    if (x.type === 'lecture') return;
+    if (!x.bouge) {  // simple clic : on choisit l'élément et on ouvre ses réglages
+      if (x.type === 'passage') { passageEdite = x.k; afficherPassages(); ouvrirEtape('etape-extrait'); }
+      if (x.type === 'ligne') {
+        allerA(lignesVue()[x.i].debut + 0.05);
+        const el = $('lignes').querySelector(`[data-ligne="${x.i}"]`);
+        ouvrirEtape('etape-lignes', el);
+        if (el) el.querySelector('textarea').focus({ preventScroll: true });
+      }
+      if (x.type === 'sticker') { choisirSticker(x.id, true); }
+      return;
+    }
+    if (x.type === 'passage' && x.nouveau) {
+      if (!changerPassage(x.k, x.nouveau.debut, x.nouveau.fin)) afficherPistes();
+    }
+    if (x.type === 'ligne') { sauverLignes(); afficherLignes(); afficherPistes(); }
+    if (x.type === 'sticker') { sauver({ stickers: c.stickers }); afficherStickers(); }
+  };
+  $('voies').addEventListener('pointerup', fin);
+  $('voies').addEventListener('pointercancel', fin);
+})();
 
 // ---------------------------------------------------------------- lignes de sous-titres
 function lignesVue() { return clip().lignes[langueVue] || (clip().lignes[langueVue] = []); }
@@ -188,29 +685,118 @@ function afficherLignes() {
   const c = clip();
   const ok = modifiable(c);
   const lignes = lignesVue();
-  const dedans = lignes.map((l, i) => ({ l, i })).filter(({ l }) => l.fin > c.debut && l.debut < c.fin);
-  const premier = dedans.length ? dedans[0].i : lignes.findIndex((l) => l.debut >= c.debut);
-  const dernier = dedans.length ? dedans[dedans.length - 1].i : premier - 1;
-  const visibles = lignes.map((l, i) => ({ l, i }))
-    .filter(({ l, i }) => i >= premier - 1 && i <= dernier + 1 && l.fin > c.debut - MARGE && l.debut < c.fin + MARGE);
+  const ps = passagesDe(c);
+  const dedans = (l) => !!l && ps.some((p) => l.fin > p.debut && l.debut < p.fin);
+  const proche = (l) => ps.some((p) => l.fin > p.debut - MARGE && l.debut < p.fin + MARGE);
+  const visibles = lignes.map((l, i) => ({ l, i })).filter(({ l, i }) => dedans(l) || (proche(l) && (dedans(lignes[i - 1]) || dedans(lignes[i + 1]))));
   if (!visibles.length) {
     $('lignes').innerHTML = `<div class="vide">Aucun sous-titre ${langueVue === 'fr' ? 'en français' : 'en anglais'} pour cet extrait. Tu peux en ajouter avec le bouton ci-dessous.</div>`;
+    afficherPistes();
     return;
   }
+  const dis = ok ? '' : 'disabled';
   $('lignes').innerHTML = visibles.map(({ l, i }) => `
-    <div class="ligne ${l.fin <= c.debut || l.debut >= c.fin ? 'hors' : ''}" data-ligne="${i}">
-      <span class="horaire" data-aller="${l.debut}" title="${fmt(l.debut - c.debut)} → ${fmt(l.fin - c.debut)}">${fmt(l.debut - c.debut)}</span>
-      <textarea rows="1" ${ok ? '' : 'disabled'}>${echap(l.texte)}</textarea>
+    <div class="ligne ${dedans(l) ? '' : 'hors'}" data-ligne="${i}">
+      <div class="temps-ligne">
+        <span><input class="tps" data-champ="debut" value="${fmt(tempsAffiche(c, l.debut))}" title="Début dans la vidéo finale (tape un horaire puis Entrée)" ${dis}><button class="ici" data-action="debut-ici" title="Commencer à la position de lecture" ${dis}>ici</button></span>
+        <span><input class="tps" data-champ="fin" value="${fmt(tempsAffiche(c, l.fin))}" title="Fin dans la vidéo finale (tape un horaire puis Entrée)" ${dis}><button class="ici" data-action="fin-ici" title="Finir à la position de lecture" ${dis}>ici</button></span>
+      </div>
+      <textarea rows="1" ${dis}>${echap(l.texte)}</textarea>
       <span class="outils">
-        <button class="discret" data-action="couper" title="Couper la ligne à l'endroit du curseur" ${ok ? '' : 'disabled'}>Couper</button>
-        <button class="discret" data-action="joindre" title="Joindre avec la ligne suivante" ${ok ? '' : 'disabled'}>Joindre</button>
-        <button class="discret" data-action="supprimer" ${ok ? '' : 'disabled'}>Suppr.</button>
+        <button class="discret" data-action="couper" title="Couper la ligne à l'endroit du curseur" ${dis}>Couper</button>
+        <button class="discret" data-action="joindre" title="Joindre avec la ligne suivante" ${dis}>Joindre</button>
+        <button class="discret" data-action="supprimer" ${dis}>Suppr.</button>
       </span>
     </div>`).join('');
   for (const t of $('lignes').querySelectorAll('textarea')) ajusterHauteur(t);
+  afficherPistes();
 }
 function ajusterHauteur(t) { t.style.height = 'auto'; t.style.height = Math.max(34, t.scrollHeight + 2) + 'px'; }
-
+const sauverLignes = () => sauver({ lignes: clip().lignes });
+function retirerZone(debut, fin) {  // la transcription ne reviendra pas remplir cette zone
+  const c = clip();
+  sauver({ lignesRetirees: [...(c.lignesRetirees || []), [arrondi(debut, 1000), arrondi(fin, 1000)]] });
+}
+function changerHoraire(i, champ, s) {
+  const lignes = lignesVue(); const l = lignes[i];
+  s = Math.max(0, Math.min(projet.duree, s));
+  if (champ === 'debut') l.debut = arrondi(Math.min(s, l.fin - 0.2)); else l.fin = arrondi(Math.max(s, l.debut + 0.2));
+  lignes.sort((a, b) => a.debut - b.debut);
+  sauverLignes(); afficherLignes();
+}
+$('lignes').addEventListener('input', (e) => {
+  if (e.target.tagName !== 'TEXTAREA') return;
+  const i = Number(e.target.closest('.ligne').dataset.ligne);
+  lignesVue()[i].texte = e.target.value.replace(/\n/g, ' ');
+  ajusterHauteur(e.target);
+  sauverLignes();
+  afficherPistes();
+});
+$('lignes').addEventListener('change', (e) => {
+  const inp = e.target.closest('input.tps'); if (!inp) return;
+  const i = Number(inp.closest('.ligne').dataset.ligne);
+  const u = lireTemps(inp.value);
+  if (u === null) { toast('Horaire illisible : écris par exemple 0:12,5'); afficherLignes(); return; }
+  changerHoraire(i, inp.dataset.champ, tempsSource(clip(), u, inp.dataset.champ === 'fin'));
+});
+$('lignes').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input.tps')) { e.preventDefault(); e.target.blur(); } });
+$('lignes').addEventListener('focusin', (e) => {
+  const el = e.target.closest('.ligne'); if (!el || !video.paused) return;
+  const l = lignesVue()[Number(el.dataset.ligne)];
+  allerA(e.target.dataset.champ === 'fin' ? l.fin - 0.05 : l.debut + 0.05);
+});
+$('lignes').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-action]');
+  if (!b || b.disabled) return;
+  const ligne = b.closest('.ligne');
+  const i = Number(ligne.dataset.ligne);
+  const lignes = lignesVue();
+  const l = lignes[i];
+  const t = video.currentTime;
+  if (b.dataset.action === 'debut-ici') { changerHoraire(i, 'debut', t); return; }
+  if (b.dataset.action === 'fin-ici') { changerHoraire(i, 'fin', t); return; }
+  if (b.dataset.action === 'supprimer') { lignes.splice(i, 1); retirerZone(l.debut, l.fin); }
+  if (b.dataset.action === 'joindre' && lignes[i + 1]) {
+    l.texte = `${l.texte.trim()} ${lignes[i + 1].texte.trim()}`.trim();
+    l.fin = lignes[i + 1].fin; lignes.splice(i + 1, 1);
+  }
+  if (b.dataset.action === 'couper') {
+    const zone = ligne.querySelector('textarea');
+    let pos = zone.selectionStart;
+    if (!pos || pos >= l.texte.length) pos = l.texte.lastIndexOf(' ', Math.floor(l.texte.length / 2)) + 1 || Math.floor(l.texte.length / 2);
+    const a = l.texte.slice(0, pos).trim(), z = l.texte.slice(pos).trim();
+    if (!a || !z) return;
+    const milieu = l.debut + (l.fin - l.debut) * (a.length / (a.length + z.length));
+    lignes.splice(i, 1, { debut: l.debut, fin: milieu, texte: a }, { debut: milieu, fin: l.fin, texte: z });
+  }
+  sauverLignes(); afficherLignes();
+});
+$('ajouter-ligne').addEventListener('click', () => {
+  const c = clip(); const lignes = lignesVue();
+  const p = passagesDe(c)[Math.max(0, indexPassage(c, video.currentTime))] || passagesDe(c)[passageEdite];
+  const t = dansPassage(c, video.currentTime) ? video.currentTime : p.debut;
+  const suivante = lignes.find((l) => l.debut > t);
+  const nouvelle = { debut: arrondi(t), fin: arrondi(Math.max(t + 0.5, Math.min(t + 3, suivante ? suivante.debut : p.fin, p.fin))), texte: '' };
+  lignes.splice(suivante ? lignes.indexOf(suivante) : lignes.length, 0, nouvelle);
+  sauverLignes(); afficherLignes();
+  const el = $('lignes').querySelector(`[data-ligne="${lignes.indexOf(nouvelle)}"] textarea`);
+  if (el) el.focus();
+});
+$('plus-apres').addEventListener('click', () => {
+  const c = clip(); const t = video.currentTime;
+  let nb = 0;
+  for (const lg of ['fr', 'en']) {
+    const garde = [];
+    for (const l of c.lignes[lg] || []) {
+      if (l.debut >= t - 0.01) { if (morceaux(c, l.debut, l.fin).length) nb += lg === langueVue ? 1 : 0; continue; }
+      if (l.fin > t) l.fin = arrondi(t);
+      garde.push(l);
+    }
+    c.lignes[lg] = garde;
+  }
+  sauverLignes(); retirerZone(t, 1e6); afficherLignes();
+  toast(`Plus de sous-titres après ${fmt(versSortie(c, t))} (${nb} ligne${nb > 1 ? 's' : ''} retirée${nb > 1 ? 's' : ''}).`, 'Annuler', annuler);
+});
 // ---------------------------------------------------------------- style des sous-titres
 function afficherStyle() {
   const st = clip().sousTitres;
@@ -275,8 +861,8 @@ function dessinerSousTitre(forcerExemple = false) {
   if (forcerExemple) exempleVisible = true;
   const t = video.currentTime;
   const lignes = lignesVue();
-  let l = (t >= c.debut && t < c.fin) ? lignes.find((x) => x.debut <= t && t < x.fin && x.texte.trim()) : null;
-  if (!l && video.paused && exempleVisible) l = lignes.find((x) => x.fin > c.debut && x.debut < c.fin && x.texte.trim()) || { texte: 'Exemple de sous-titre' };
+  let l = dansPassage(c, t) ? lignes.find((x) => x.debut <= t && t < x.fin && x.texte.trim()) : null;
+  if (!l && video.paused && exempleVisible) l = lignes.find((x) => morceaux(c, x.debut, x.fin).length && x.texte.trim()) || { texte: 'Exemple de sous-titre' };
   const texte = c.langueIncrustee === 'aucune' || !l ? '' : l.texte.trim().replace(/\s+/g, ' ');
   if (span.textContent !== texte) span.textContent = texte;
   boite.hidden = !texte;
@@ -320,100 +906,12 @@ function dessinerSousTitre(forcerExemple = false) {
     afficherStyle();
   });
 })();
-
-function allerA(t) {
-  const c = clip();
-  video.currentTime = Math.max(0, Math.min(t, (projet.duree || c.fin) - 0.05));
-  fond.currentTime = video.currentTime;
-}
-
-let lectureDansExtrait = true;
-function boucle() {
-  try {
-    const c = projet && actif !== null ? clip() : null;
-    if (c) {
-      if (!video.paused && lectureDansExtrait && video.currentTime >= c.fin) { video.pause(); allerA(c.debut); }
-      if (Math.abs(fond.currentTime - video.currentTime) > 0.25) fond.currentTime = video.currentTime;
-      const total = c.fin - c.debut;
-      const pos = Math.min(Math.max(video.currentTime - c.debut, 0), total);
-      $('rempli').style.width = `${(pos / total) * 100}%`;
-      $('temps').textContent = `${fmt(pos)} / ${fmt(total)}`;
-      $('temps-video').textContent = `${fmt(video.currentTime)} / ${fmt(projet.duree || 0)}`;
-      const cur = $('curseur-lecture'); if (cur) cur.style.left = `${(video.currentTime / (projet.duree || 1)) * 100}%`;
-      dessinerSousTitre();
-      const k = indexPlan(video.currentTime);
-      if (k !== planEdite) { planEdite = k; afficherCadrage(); } else appliquerCadrageApercu();
-    }
-  } finally { requestAnimationFrame(boucle); }
-}
-requestAnimationFrame(boucle);
-
-video.addEventListener('play', () => { $('lire').textContent = 'Pause'; fond.play().catch(() => {}); exempleVisible = false; });
-video.addEventListener('pause', () => { $('lire').textContent = 'Lire'; fond.pause(); });
-$('lire').addEventListener('click', () => {
-  const c = clip();
-  if (video.paused) { lectureDansExtrait = video.currentTime >= c.debut - 0.05 && video.currentTime < c.fin - 0.05; video.play(); }
-  else video.pause();
-});
-$('barre').addEventListener('click', (e) => {
-  const c = clip(); const r = e.currentTarget.getBoundingClientRect();
-  allerA(c.debut + (c.fin - c.debut) * ((e.clientX - r.left) / r.width));
-  lectureDansExtrait = true;
-});
-$('frise').addEventListener('click', (e) => {
-  const bloc = e.target.closest('[data-clip]');
-  if (bloc && Number(bloc.dataset.clip) !== actif) { choisir(Number(bloc.dataset.clip)); return; }
-  const r = $('frise').getBoundingClientRect();
-  allerA((projet.duree || 0) * ((e.clientX - r.left) / r.width));
-  lectureDansExtrait = false;
-});
-$('nouvel-extrait').addEventListener('click', async () => {
-  clearTimeout(minuterie); await envoyer();
-  video.pause();
-  try {
-    const c = await api(`/api/projets/${pid}/clips`, json('POST', { debut: video.currentTime, duree: Number($('duree-nouvel').value) }));
-    projet.clips.push(c); choisir(c.n);
-  } catch (e) { alert(e.message); }
-});
-$('supprimer-extrait').addEventListener('click', async () => {
-  const c = clip();
-  if (!confirm(`Supprimer « ${c.titre} » ?`)) return;
-  clearTimeout(minuterie); enAttente = {};
-  try { await api(`/api/projets/${pid}/clips/${c.n}`, { method: 'DELETE' }); } catch (e) { alert(e.message); return; }
-  projet.clips = projet.clips.filter((x) => x.n !== c.n);
-  if (projet.clips.length) choisir(projet.clips[0].n); else location.reload();
-});
-document.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' && !['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) { e.preventDefault(); $('lire').click(); }
-});
-window.addEventListener('resize', () => { dessinerSousTitre(); appliquerCadrageApercu(true); });
-
-// ---------------------------------------------------------------- réglages de l'extrait
-$('liste-clips').addEventListener('click', (e) => { const el = e.target.closest('[data-clip]'); if (el) choisir(Number(el.dataset.clip)); });
-$('titre-clip').addEventListener('input', (e) => { sauver({ titre: e.target.value }); afficherListe(); });
-
-function changerBornes(debut, fin) {
-  debut = Math.max(0, Math.round(debut * 10) / 10);
-  fin = Math.min(projet.duree, Math.round(fin * 10) / 10);
-  if (fin - debut < 3) return;
-  sauver({ debut, fin });
-  afficherClip();
-}
-document.querySelectorAll('[data-borne]').forEach((b) => b.addEventListener('click', () => {
-  const c = clip(); const pas = Number(b.dataset.pas);
-  if (b.dataset.borne === 'debut') { changerBornes(c.debut + pas, c.fin); allerA(c.debut); }
-  else { changerBornes(c.debut, c.fin + pas); allerA(Math.max(c.debut, c.fin - 3)); }
-}));
-$('debut-ici').addEventListener('click', () => changerBornes(video.currentTime, clip().fin));
-$('fin-ici').addEventListener('click', () => changerBornes(clip().debut, video.currentTime));
-$('bornes-proposees').addEventListener('click', () => { const c = clip(); changerBornes(c.debutPropose, c.finPropose); allerA(c.debut); });
-
 function brancherChoix(zone, action) {
   $(zone).addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && !b.disabled) action(b.dataset.val); });
 }
 brancherChoix('choix-incrustation', (v) => { sauver({ langueIncrustee: v }); if (v !== 'aucune') langueVue = v; afficherClip(); });
 brancherChoix('choix-langue', (v) => { langueVue = v; afficherClip(); });
-brancherChoix('choix-volume', (v) => { clip().volume = v; sauver({ volume: v }); afficherStatut(); });
+brancherChoix('choix-volume', (v) => { sauver({ volume: v }); afficherStatut(); });
 
 // ---------------------------------------------------------------- plans de cadrage (coupes)
 // Chaque plan a son cadrage ; le premier couvre le début de l'extrait, les suivants commencent à leur coupe.
@@ -455,10 +953,10 @@ function appliquerCadrageApercu(forcer = false) {
 }
 function afficherCadrage() {
   const c = clip(); const ps = plans(); const pl = ps[planEdite] || ps[0]; const ok = modifiable(c);
-  const nb = ps.filter((x, i) => i === 0 || (x.t > c.debut && x.t < c.fin)).length;
+  const nb = ps.filter((x, i) => i === 0 || dansPassage(c, x.t)).length;
   $('plan-titre').textContent = nb > 1 ? `Plan ${planEdite + 1} sur ${ps.length}` : 'Cadrage';
   const [a, b] = bornesPlan(planEdite);
-  $('plan-periode').textContent = nb > 1 ? `de ${fmt(a - c.debut)} à ${fmt(b - c.debut)}` : '';
+  $('plan-periode').textContent = nb > 1 ? `de ${fmt(versSortie(c, a))} à ${fmt(versSortie(c, b))}` : '';
   for (const btn of $('choix-cadrage').querySelectorAll('button')) { btn.classList.toggle('actif', btn.dataset.val === pl.cadrage); btn.disabled = !ok; }
   $('reglages-recadrage').hidden = pl.cadrage !== 'centre';
   for (const [id, v, txt] of [['plan-x', pl.x, `${Math.round(pl.x * 100)}`], ['plan-y', pl.y, `${Math.round(pl.y * 100)}`], ['plan-zoom', pl.zoom, `×${Number(pl.zoom).toFixed(2).replace(/\.?0+$/, '')}`]]) {
@@ -466,8 +964,7 @@ function afficherCadrage() {
   }
   $('supprimer-coupe').hidden = planEdite === 0;
   for (const id of ['couper-ici', 'supprimer-coupe', 'plan-recentrer']) $(id).disabled = !ok;
-  $('marques-coupes').innerHTML = ps.slice(1).filter((x) => x.t > c.debut && x.t < c.fin)
-    .map((x) => `<div class="marque-coupe" data-coupe="${x.t}" style="left:${((x.t - c.debut) / (c.fin - c.debut)) * 100}%" title="Coupe à ${fmt(x.t - c.debut)}"></div>`).join('');
+  afficherPistes();
   appliquerCadrageApercu(true);
 }
 function changerPlan(modifs) {
@@ -482,7 +979,7 @@ $('plan-zoom').addEventListener('input', (e) => changerPlan({ zoom: Number(e.tar
 $('plan-recentrer').addEventListener('click', () => changerPlan({ x: 0, y: 0, zoom: 1 }));
 $('couper-ici').addEventListener('click', () => {
   const c = clip(); const t = Math.round(video.currentTime * 100) / 100;
-  if (t <= c.debut + 0.3 || t >= c.fin - 0.3) { alert('Place la lecture à l\'intérieur de l\'extrait, puis coupe.'); return; }
+  if (!dansPassage(c, t - 0.3) || !dansPassage(c, t + 0.3)) { toast('Place la lecture à l\'intérieur d\'un passage, puis coupe.'); return; }
   const ps = plans().slice(); const k = indexPlan(t);
   if (ps.some((x, i) => i > 0 && Math.abs(x.t - t) < 0.3)) return;
   video.pause();
@@ -496,16 +993,12 @@ $('supprimer-coupe').addEventListener('click', () => {
   sauver({ plans: ps });
   planEdite -= 1; afficherCadrage();
 });
-$('marques-coupes').addEventListener('click', (e) => {
-  const m = e.target.closest('[data-coupe]'); if (!m) return;
-  e.stopPropagation(); allerA(Number(m.dataset.coupe) + 0.05);
-});
 // Glisser l'image dans l'aperçu pour la placer (plan en plein écran)
 (() => {
   let glisse = null;
   $('apercu').addEventListener('pointerdown', (e) => {
     const c = clip(); const k = indexPlan(video.currentTime); const pl = plans()[k];
-    if (!modifiable(c) || pl.cadrage !== 'centre' || e.target.closest('#sous-titre')) return;
+    if (!modifiable(c) || pl.cadrage !== 'centre' || e.target.closest('#sous-titre, .sticker, #apercu-exact')) return;
     const [cw, ch] = zoneRecadrage(pl);
     glisse = { k, x0: e.clientX, y0: e.clientY, pl: { ...pl }, s: $('apercu').clientHeight / ch, cw, ch };
     $('apercu').setPointerCapture(e.pointerId); e.preventDefault(); video.pause();
@@ -527,55 +1020,325 @@ $('marques-coupes').addEventListener('click', (e) => {
   });
 })();
 
-const sauverLignes = () => sauver({ lignes: clip().lignes });
-$('lignes').addEventListener('input', (e) => {
-  if (e.target.tagName !== 'TEXTAREA') return;
-  const i = Number(e.target.closest('.ligne').dataset.ligne);
-  lignesVue()[i].texte = e.target.value.replace(/\n/g, ' ');
-  ajusterHauteur(e.target);
-  sauverLignes();
-});
-$('lignes').addEventListener('focusin', (e) => {
-  if (e.target.tagName !== 'TEXTAREA') return;
-  const l = lignesVue()[Number(e.target.closest('.ligne').dataset.ligne)];
-  if (video.paused) allerA(l.debut + 0.05);
-});
-$('lignes').addEventListener('click', (e) => {
-  const h = e.target.closest('[data-aller]');
-  if (h) { allerA(Number(h.dataset.aller) + 0.05); return; }
-  const b = e.target.closest('[data-action]');
-  if (!b || b.disabled) return;
-  const ligne = b.closest('.ligne');
-  const i = Number(ligne.dataset.ligne);
-  const lignes = lignesVue();
-  const l = lignes[i];
-  if (b.dataset.action === 'supprimer') lignes.splice(i, 1);
-  if (b.dataset.action === 'joindre' && lignes[i + 1]) {
-    l.texte = `${l.texte.trim()} ${lignes[i + 1].texte.trim()}`.trim();
-    l.fin = lignes[i + 1].fin; lignes.splice(i + 1, 1);
-  }
-  if (b.dataset.action === 'couper') {
-    const zone = ligne.querySelector('textarea');
-    let pos = zone.selectionStart;
-    if (!pos || pos >= l.texte.length) pos = l.texte.lastIndexOf(' ', Math.floor(l.texte.length / 2)) + 1 || Math.floor(l.texte.length / 2);
-    const a = l.texte.slice(0, pos).trim(), z = l.texte.slice(pos).trim();
-    if (!a || !z) return;
-    const milieu = l.debut + (l.fin - l.debut) * (a.length / (a.length + z.length));
-    lignes.splice(i, 1, { debut: l.debut, fin: milieu, texte: a }, { debut: milieu, fin: l.fin, texte: z });
-  }
-  sauverLignes(); afficherLignes();
-});
-$('ajouter-ligne').addEventListener('click', () => {
-  const c = clip(); const lignes = lignesVue();
-  const t = Math.max(c.debut, Math.min(video.currentTime, c.fin - 0.5));
-  const suivante = lignes.find((l) => l.debut > t);
-  const nouvelle = { debut: Math.round(t * 100) / 100, fin: Math.round(Math.min(t + 2.5, suivante ? suivante.debut : c.fin) * 100) / 100, texte: '' };
-  lignes.splice(suivante ? lignes.indexOf(suivante) : lignes.length, 0, nouvelle);
-  sauverLignes(); afficherLignes();
-  const el = $('lignes').querySelector(`[data-ligne="${lignes.indexOf(nouvelle)}"] textarea`);
-  if (el) el.focus();
-});
+function allerA(t) {
+  const c = clip();
+  video.currentTime = Math.max(0, Math.min(t, (projet.duree || c.fin) - 0.05));
+  fond.currentTime = video.currentTime;
+}
 
+// Lecture : on joue les passages l'un après l'autre (coupe franche), puis on revient au début.
+let lectureDansExtrait = true;
+function boucle() {
+  try {
+    const c = projet && actif !== null ? clip() : null;
+    if (c) {
+      const ps = passagesDe(c);
+      if (!video.paused && lectureDansExtrait) {
+        const t = video.currentTime;
+        const j = ps.findIndex((p) => t < p.fin - 0.03);
+        if (j === -1) { video.pause(); allerA(ps[0].debut); }
+        else if (t < ps[j].debut - 0.08) allerA(ps[j].debut);
+      }
+      const t = video.currentTime;
+      if (Math.abs(fond.currentTime - t) > 0.25) fond.currentTime = t;
+      const total = dureeC(c);
+      const u = versSortie(c, t);
+      const dedans = dansPassage(c, t);
+      $('temps').textContent = dedans ? `${fmt(u)} / ${fmt(total)}` : `hors extrait · ${fmt(total)}`;
+      $('tete-pistes').style.left = `${(u / (total || 1)) * 100}%`;
+      $('tete-pistes').classList.toggle('hors', !dedans);
+      $('temps-video').textContent = `${fmt(t)} / ${fmt(projet.duree || 0)}`;
+      const cur = $('curseur-lecture'); if (cur) cur.style.left = `${(t / (projet.duree || 1)) * 100}%`;
+      const k = indexPassage(c, t);
+      if (k >= 0 && k !== passageEdite) { passageEdite = k; afficherPassages(); }
+      dessinerSousTitre();
+      dessinerStickers(dedans ? u : null);
+      const kp = indexPlan(t);
+      if (kp !== planEdite) { planEdite = kp; afficherCadrage(); } else appliquerCadrageApercu();
+    }
+  } finally { requestAnimationFrame(boucle); }
+}
+requestAnimationFrame(boucle);
+
+video.addEventListener('play', () => { $('lire').textContent = 'Pause'; fond.play().catch(() => {}); exempleVisible = false; $('apercu-exact').hidden = true; });
+video.addEventListener('pause', () => { $('lire').textContent = 'Lire'; fond.pause(); });
+$('lire').addEventListener('click', () => {
+  const c = clip();
+  if (video.paused) {
+    lectureDansExtrait = dansPassage(c, video.currentTime + 0.05);
+    const ps = passagesDe(c);
+    if (!lectureDansExtrait && video.currentTime >= ps[ps.length - 1].fin - 0.1) { allerA(ps[0].debut); lectureDansExtrait = true; }
+    video.play();
+  } else video.pause();
+});
+$('frise').addEventListener('click', (e) => {
+  const bloc = e.target.closest('[data-clip]');
+  if (bloc && Number(bloc.dataset.clip) !== actif) { choisir(Number(bloc.dataset.clip)); return; }
+  const r = $('frise').getBoundingClientRect();
+  allerA((projet.duree || 0) * ((e.clientX - r.left) / r.width));
+  lectureDansExtrait = false;
+});
+$('nouvel-extrait').addEventListener('click', async () => {
+  await vider();
+  video.pause();
+  try {
+    const c = await api(`/api/projets/${pid}/clips`, json('POST', { debut: video.currentTime, duree: Number($('duree-nouvel').value) }));
+    projet.clips.push(c); choisir(c.n);
+  } catch (e) { toast(e.message); }
+});
+$('supprimer-extrait').addEventListener('click', () => supprimerClips([actif]));
+
+// ---------------------------------------------------------------- raccourcis clavier
+const saisie = (el) => el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable
+  || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'button'].includes(el.type)));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { fermerMenu(); if (selection.size) { selection.clear(); afficherListe(); } if (stickerChoisi) choisirSticker(null); $('apercu-exact').hidden = true; return; }
+  if (saisie(document.activeElement) || !clip()) return;
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) refaire(); else annuler(); return; }
+  if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); refaire(); return; }
+  if (ctrl || e.altKey) return;
+  if (e.code === 'Space') { e.preventDefault(); $('lire').click(); return; }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    allerA(video.currentTime + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.1 : 1));
+    return;
+  }
+  if (e.key === 'i' || e.key === 'I') { bornePassage('debut', video.currentTime); return; }
+  if (e.key === 'o' || e.key === 'O') { bornePassage('fin', video.currentTime); return; }
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (stickerChoisi) { e.preventDefault(); retirerSticker(stickerChoisi); return; }
+    if (selection.size) { e.preventDefault(); supprimerClips([...selection]); return; }
+    if ($('liste-clips').contains(document.activeElement)) { e.preventDefault(); supprimerClips([actif]); }
+  }
+});
+window.addEventListener('resize', () => { dessinerSousTitre(); appliquerCadrageApercu(true); dessinerStickers(null, true); });
+
+// ---------------------------------------------------------------- réglages de l'extrait
+$('titre-clip').addEventListener('input', (e) => { sauver({ titre: e.target.value }); afficherListe(); });
+$('titre-clip').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+
+// ---------------------------------------------------------------- ambiance (filtre sur la vidéo, sous les stickers et les textes)
+const AMBIANCE_DEFAUT = { preset: 'aucune', intensite: 0.7, grain: 0, vignette: 0 };
+const ambiance = () => ({ ...AMBIANCE_DEFAUT, ...(clip().ambiance || {}) });
+// Approximation CSS des filtres ffmpeg de rendu.filtre_ambiance ; « Voir l'image exacte » montre le vrai rendu.
+function filtresCss(a) {
+  const i = a.intensite;
+  return {
+    aucune: ['', ''],
+    archive: [`sepia(${i}) contrast(${1 + 0.12 * i}) brightness(${1 - 0.03 * i})`, ''],
+    nb: [`grayscale(${i}) contrast(${1 + 0.15 * i})`, ''],
+    nuit: [`brightness(${1 - 0.1 * i}) saturate(${1 - 0.35 * i})`, `rgba(30, 60, 170, ${0.32 * i})`],
+    chaud: [`saturate(${1 + 0.12 * i}) sepia(${0.12 * i})`, `rgba(255, 140, 50, ${0.28 * i})`],
+    cinema: [`contrast(${1 + 0.18 * i}) saturate(${1 - 0.12 * i})`, `rgba(0, 120, 130, ${0.22 * i})`],
+  }[a.preset] || ['', ''];
+}
+let grainActif = 0;
+function afficherAmbiance() {
+  const a = ambiance();
+  for (const b of $('amb-preset').querySelectorAll('button')) b.classList.toggle('actif', b.dataset.val === a.preset);
+  for (const k of ['intensite', 'grain', 'vignette']) { $(`amb-${k}`).value = a[k]; $(`amb-${k}-val`).textContent = `${Math.round(a[k] * 100)} %`; }
+  $('amb-intensite').disabled = a.preset === 'aucune' || !modifiable(clip());
+  const [filtre, teinte] = filtresCss(a);
+  video.style.filter = filtre;
+  fond.style.filter = `blur(14px) brightness(.88) ${filtre}`;
+  $('couche-teinte').style.background = teinte || 'none';
+  $('couche-vignette').style.opacity = a.vignette;
+  $('couche-vignette').style.background = `radial-gradient(ellipse at center, transparent ${62 - 30 * a.vignette}%, rgba(0,0,0,${0.35 + 0.55 * a.vignette}) 100%)`;
+  grainActif = a.grain;
+  $('couche-grain').style.opacity = a.grain > 0.01 ? 0.12 + 0.4 * a.grain : 0;
+}
+(function grain() {  // bruit animé, redessiné 12 fois par seconde
+  const cv = $('couche-grain'); const ctx = cv.getContext('2d'); const img = ctx.createImageData(cv.width, cv.height);
+  setInterval(() => {
+    if (grainActif <= 0.01 || document.hidden) return;
+    const d = img.data;
+    for (let k = 0; k < d.length; k += 4) { const v = Math.random() * 255; d[k] = d[k + 1] = d[k + 2] = v; d[k + 3] = 255; }
+    ctx.putImageData(img, 0, 0);
+  }, 83);
+})();
+function changerAmbiance(modifs) { sauver({ ambiance: { ...ambiance(), ...modifs } }); afficherAmbiance(); $('apercu-exact').hidden = true; }
+brancherChoix('amb-preset', (v) => changerAmbiance({ preset: v }));
+for (const k of ['intensite', 'grain', 'vignette']) $(`amb-${k}`).addEventListener('input', (e) => changerAmbiance({ [k]: Number(e.target.value) }));
+$('amb-exact').addEventListener('click', async () => {
+  const c = clip(); video.pause();
+  await vider();
+  const u = versSortie(c, video.currentTime);
+  $('apercu-exact-img').src = `/api/projets/${pid}/clips/${c.n}/apercu.jpg?t=${u.toFixed(2)}&v=${Date.now()}`;
+  $('apercu-exact').hidden = false;
+});
+$('apercu-exact').addEventListener('click', () => { $('apercu-exact').hidden = true; });
+
+// ---------------------------------------------------------------- stickers (GIPHY ou fichiers importés)
+let stickerChoisi = null;
+const urlSticker = (f) => `/api/projets/${pid}/stickers/${encodeURIComponent(f)}`;
+const stickers = () => clip().stickers || (clip().stickers = []);
+function afficherStickers() {
+  const c = clip(); const ok = modifiable(c); const dis = ok ? '' : 'disabled';
+  const st = stickers();
+  $('liste-stickers').innerHTML = st.map((s) => `
+    <div class="sticker-ligne ${s.id === stickerChoisi ? 'actif' : ''}" data-sticker="${s.id}">
+      <img src="${urlSticker(s.fichier)}" alt="">
+      <div class="infos"><b>${echap(s.titre || 'Sticker')}</b><span>${fmt(s.debut)} → ${fmt(s.fin)}</span></div>
+      <div class="actions-sticker">
+        <button class="discret" data-act="debut" title="Apparaît à la position de lecture" ${dis}>Début ici</button>
+        <button class="discret" data-act="fin" title="Disparaît à la position de lecture" ${dis}>Fin ici</button>
+        <input type="range" data-act="taille" min="0.05" max="1.2" step="0.01" value="${s.l}" title="Taille" ${dis}>
+        <button class="discret" data-act="suppr" ${dis}>Suppr.</button>
+      </div>
+    </div>`).join('') || '<div class="aide">Aucun sticker. Ajoute-en un : il apparaît à la position de lecture pendant 3 secondes, puis glisse-le sur l\'aperçu.</div>';
+  for (const id of ['sticker-ajouter', 'sticker-fichier']) $(id).disabled = !ok;
+  dessinerStickers(null, true);
+  afficherPistes();
+}
+let cleStickers = '';
+function dessinerStickers(u, forcer = false) {
+  const c = projet && actif !== null ? clip() : null; if (!c) return;
+  if (u === null) u = dansPassage(c, video.currentTime) ? versSortie(c, video.currentTime) : null;
+  const visibles = (c.stickers || []).filter((s) => u !== null && u >= s.debut && u < s.fin);
+  const k = $('apercu').clientWidth / LARGEUR;
+  const cle = JSON.stringify(visibles) + k + stickerChoisi;
+  if (!forcer && cle === cleStickers) return;
+  cleStickers = cle;
+  const zone = $('couche-stickers');
+  const presents = new Map([...zone.children].map((el) => [el.dataset.sticker, el]));
+  for (const s of visibles) {
+    let el = presents.get(s.id);
+    if (!el) {
+      el = document.createElement('div'); el.className = 'sticker'; el.dataset.sticker = s.id;
+      el.innerHTML = `<img alt="" draggable="false"><span class="poignee-taille" title="Glisse pour changer la taille"></span>`;
+      zone.appendChild(el);
+    }
+    presents.delete(s.id);
+    const img = el.querySelector('img'); const src = urlSticker(s.fichier);
+    if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; }
+    const w = s.l * LARGEUR * k;
+    el.style.width = `${w}px`; el.style.height = `${w * s.ratio}px`;
+    el.style.left = `${s.x * 100}%`; el.style.top = `${s.y * 100}%`;
+    el.classList.toggle('actif', s.id === stickerChoisi);
+  }
+  for (const el of presents.values()) el.remove();
+}
+function choisirSticker(id, aller = false) {
+  stickerChoisi = id;
+  const c = clip(); const s = (c.stickers || []).find((x) => x.id === id);
+  if (s && aller) {
+    video.pause();
+    const u = versSortie(c, video.currentTime);
+    if (!(u >= s.debut && u < s.fin) || !dansPassage(c, video.currentTime)) allerA(versSource(c, s.debut + 0.05));
+    ouvrirEtape('etape-ambiance', $('liste-stickers').querySelector(`[data-sticker="${id}"]`));
+  }
+  afficherStickers();
+}
+function retirerSticker(id) {
+  sauver({ stickers: stickers().filter((s) => s.id !== id) });
+  if (stickerChoisi === id) stickerChoisi = null;
+  afficherStickers();
+  toast('Sticker retiré.', 'Annuler', annuler);
+}
+function ajouterSticker(info) {
+  const c = clip(); const total = dureeC(c);
+  const u = dansPassage(c, video.currentTime) ? versSortie(c, video.currentTime) : 0;
+  const debut = arrondi(Math.min(u, Math.max(0, total - 1))), fin = arrondi(Math.min(total, debut + 3));
+  const id = Math.random().toString(16).slice(2, 10);
+  sauver({ stickers: [...stickers(), { id, fichier: info.fichier, titre: info.titre, ratio: info.ratio, x: 0.5, y: 0.32, l: 0.4, debut, fin }] });
+  allerA(versSource(c, debut + 0.05));
+  choisirSticker(id);
+}
+$('liste-stickers').addEventListener('click', (e) => {
+  const ligne = e.target.closest('[data-sticker]'); if (!ligne) return;
+  const id = ligne.dataset.sticker; const b = e.target.closest('button[data-act]');
+  const c = clip(); const s = stickers().find((x) => x.id === id);
+  if (!b) { if (e.target.tagName !== 'INPUT') choisirSticker(id, false), allerA(versSource(c, s.debut + 0.05)); return; }
+  const u = versSortie(c, video.currentTime);
+  if (b.dataset.act === 'suppr') { retirerSticker(id); return; }
+  if (b.dataset.act === 'debut') { if (u >= s.fin - 0.2) { toast('Le début doit venir avant la fin du sticker.'); return; } s.debut = arrondi(u); }
+  if (b.dataset.act === 'fin') { if (u <= s.debut + 0.2) { toast('La fin doit venir après le début du sticker.'); return; } s.fin = arrondi(u); }
+  stickerChoisi = id;
+  sauver({ stickers: stickers() }); afficherStickers();
+});
+$('liste-stickers').addEventListener('input', (e) => {
+  if (e.target.dataset.act !== 'taille') return;
+  const s = stickers().find((x) => x.id === e.target.closest('[data-sticker]').dataset.sticker);
+  s.l = Number(e.target.value); stickerChoisi = s.id;
+  sauver({ stickers: stickers() }); dessinerStickers(null, true);
+});
+// Glisser un sticker sur l'aperçu pour le placer ; la poignée en bas à droite change sa taille.
+(() => {
+  let g = null;
+  $('couche-stickers').addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('.sticker'); if (!el) return;
+    const c = clip(); const s = stickers().find((x) => x.id === el.dataset.sticker);
+    e.preventDefault(); e.stopPropagation(); video.pause();
+    stickerChoisi = s.id;
+    if (!modifiable(c)) { afficherStickers(); return; }
+    const r = $('apercu').getBoundingClientRect();
+    g = { s, x0: e.clientX, y0: e.clientY, orig: { ...s }, r, taille: !!e.target.closest('.poignee-taille'), bouge: false };
+    $('couche-stickers').setPointerCapture(e.pointerId);
+    dessinerStickers(null, true);
+  });
+  $('couche-stickers').addEventListener('pointermove', (e) => {
+    if (!g) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (Math.hypot(dx, dy) > 2) g.bouge = true;
+    if (g.taille) g.s.l = arrondi(Math.max(0.05, Math.min(1.5, g.orig.l + (2 * dx) / g.r.width)), 1000);
+    else { g.s.x = arrondi(Math.max(0, Math.min(1, g.orig.x + dx / g.r.width)), 1000); g.s.y = arrondi(Math.max(0, Math.min(1, g.orig.y + dy / g.r.height)), 1000); }
+    dessinerStickers(null, true);
+  });
+  const fin = () => {
+    if (!g) return;
+    const x = g; g = null;
+    if (x.bouge) sauver({ stickers: stickers() });
+    afficherStickers();
+    ouvrirEtape('etape-ambiance', $('liste-stickers').querySelector(`[data-sticker="${x.s.id}"]`));
+  };
+  $('couche-stickers').addEventListener('pointerup', fin);
+  $('couche-stickers').addEventListener('pointercancel', fin);
+})();
+$('apercu').addEventListener('pointerdown', (e) => { if (!e.target.closest('.sticker') && stickerChoisi) { stickerChoisi = null; afficherStickers(); } });
+
+// Recherche GIPHY (passe par le serveur, qui garde la clé)
+let giphySuite = 0, giphyRequete = '', minuterieGiphy = null;
+async function chercherGiphy(suite = false) {
+  const q = $('giphy-q').value.trim();
+  if (!suite) { giphySuite = 0; giphyRequete = q; $('giphy-grille').innerHTML = ''; }
+  $('giphy-message').classList.remove('erreur');
+  $('giphy-message').textContent = 'Recherche...';
+  try {
+    const rep = await api(`/api/giphy?q=${encodeURIComponent(giphyRequete)}&suite=${giphySuite}`);
+    giphySuite = rep.suite;
+    $('giphy-grille').insertAdjacentHTML('beforeend', rep.resultats.map((r) => `<button class="giphy-choix" data-giphy="${echap(r.id)}" title="${echap(r.titre)}">
+      <img src="${echap(r.apercu)}" alt="${echap(r.titre)}" loading="lazy"></button>`).join(''));
+    $('giphy-message').textContent = rep.resultats.length ? '' : 'Aucun sticker trouvé : essaie un mot en anglais.';
+    $('giphy-plus').hidden = giphySuite >= rep.total || !rep.resultats.length;
+  } catch (e) { $('giphy-message').textContent = e.message; $('giphy-message').classList.add('erreur'); }
+}
+$('sticker-ajouter').addEventListener('click', () => {
+  $('giphy').hidden = false;
+  if (!projet.services.giphy) {
+    $('giphy-message').innerHTML = 'La recherche GIPHY demande une clé gratuite : crée-la sur <a href="https://developers.giphy.com/dashboard/" target="_blank" rel="noopener">developers.giphy.com</a> puis mets-la dans <code>ATELIER_GIPHY_CLE</code> (fichier .env de la stack). En attendant, importe tes propres GIF ou PNG.';
+    return;
+  }
+  $('giphy-q').focus();
+  if (!$('giphy-grille').children.length) chercherGiphy();
+});
+$('giphy-fermer').addEventListener('click', () => { $('giphy').hidden = true; });
+$('giphy-q').addEventListener('input', () => { clearTimeout(minuterieGiphy); minuterieGiphy = setTimeout(() => chercherGiphy(), 450); });
+$('giphy-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(minuterieGiphy); chercherGiphy(); } });
+$('giphy-plus').addEventListener('click', () => chercherGiphy(true));
+$('giphy-grille').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-giphy]'); if (!b || b.disabled) return;
+  b.disabled = true; b.classList.add('attente');
+  try { ajouterSticker(await api(`/api/projets/${pid}/stickers/giphy`, json('POST', { id: b.dataset.giphy }))); }
+  catch (err) { toast(err.message); }
+  finally { b.disabled = false; b.classList.remove('attente'); }
+});
+$('sticker-fichier').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try { ajouterSticker(await api(`/api/projets/${pid}/stickers/fichier?nom=${encodeURIComponent(f.name)}`, { method: 'POST', body: f })); }
+  catch (err) { toast(err.message); }
+});
 // ---------------------------------------------------------------- vidéo : création et suivi
 // volume harmonisé : phrase expliquant ce qui a été fait au dernier rendu
 function texteVolume(info, mode) {
@@ -595,7 +1358,6 @@ function afficherStatut() {
   $('valider').textContent = c.statut === 'pret' ? 'Recréer la vidéo' : 'Créer la vidéo';
   $('ecarter').textContent = c.statut === 'ecarte' ? 'Remettre dans la liste' : 'Écarter';
   $('ecarter').disabled = enCours;
-  $('supprimer-extrait').hidden = !c.manuel;
   for (const b of $('choix-volume').querySelectorAll('button')) { b.classList.toggle('actif', b.dataset.val === (c.volume || 'harmonise')); b.disabled = enCours; }
   $('volume-aide').textContent = texteVolume(c.renduLe ? c.volumeInfo : null, c.volume);
   $('supprimer-extrait').disabled = enCours;
@@ -619,10 +1381,8 @@ $('valider').addEventListener('click', async () => {
   afficherListe(); afficherClip(); suivre();
 });
 $('ecarter').addEventListener('click', async () => {
-  clearTimeout(minuterie); await envoyer();
   const c = clip();
-  Object.assign(c, await api(`/api/projets/${pid}/clips/${c.n}/${c.statut === 'ecarte' ? 'restaurer' : 'ecarter'}`, { method: 'POST' }));
-  afficherListe(); afficherClip();
+  await ecarterClips([c.n], c.statut !== 'ecarte');
   if (c.statut === 'ecarte') { const suivant = projet.clips.find((x) => x.statut === 'a_relire'); if (suivant) choisir(suivant.n); }
 });
 
@@ -661,7 +1421,7 @@ const urlProposition = (nom) => `/api/projets/${pid}/clips/${actif}/couverture/p
 function urlBase() {
   const c = clip(); const couv = cv();
   if (couv.base === 'image') return couv.image ? `/api/projets/${pid}/images/${encodeURIComponent(couv.image)}` : '';
-  let h = 0; for (const ch of JSON.stringify(c.plans) + c.debut) h = (h * 31 + ch.charCodeAt(0)) | 0;  // change quand le cadrage change
+  let h = 0; for (const ch of JSON.stringify([c.plans, passagesDe(c), c.ambiance])) h = (h * 31 + ch.charCodeAt(0)) | 0;  // change quand le cadrage change
   return `/api/projets/${pid}/clips/${c.n}/couverture/fond.jpg?t=${Number(couv.temps).toFixed(2)}&v=${h}`;
 }
 function changerSrc(img, src) { if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; } img.hidden = !src; }
@@ -681,7 +1441,7 @@ function afficherCouverture() {
   for (const b of $('couv-base').querySelectorAll('button')) b.classList.toggle('actif', b.dataset.val === couv.base);
   for (const el of document.querySelectorAll('[data-base]')) el.hidden = el.dataset.base !== couv.base;
   $('couv-fichier-bouton').textContent = couv.image ? 'Changer d\'image' : 'Importer une image';
-  $('couv-temps').max = Math.max(0.1, c.fin - c.debut - 0.05);
+  $('couv-temps').max = Math.max(0.1, dureeC(c) - 0.05);
   $('couv-temps').value = couv.temps;
   changerSrc($('couv-base-img'), urlBase());
   $('couv-exemple-img').hidden = !reglages.exempleCouverture;
@@ -891,7 +1651,7 @@ $('reseaux').addEventListener('change', () => sauver({ publication: { reseaux: [
 for (const id of ['pub-date', 'pub-heure']) $(id).addEventListener('change', () => sauver({ publication: { date: dateChoisie() } }));
 $('envoyer-postiz').addEventListener('click', async () => {
   const c = clip();
-  if (!(c.publication.reseaux || []).length) { alert('Coche au moins un réseau.'); return; }
+  if (!(c.publication.reseaux || []).length) { toast('Coche au moins un réseau.'); return; }
   const date = dateChoisie();
   if (date && new Date(date) < new Date() && !confirm('Cette date est déjà passée. Envoyer quand même ?')) return;
   if (!c.couverture.choisie && !confirm('Aucune couverture choisie : les réseaux prendront une image de la vidéo. Continuer ?')) return;

@@ -24,7 +24,10 @@ curl "${A[@]}" -X POST -H 'Content-Type: application/json' -d '{"dossier":"Rang�
 curl "${A[@]}" -X POST -H 'Content-Type: application/json' -d '{"format":"9:16"}' localhost:18096/api/posts/$ID/decliner >/dev/null
 N=$(curl "${A[@]}" localhost:18096/api/posts | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
 [ "$N" = 3 ] || { echo "attendu 3 posts, trouvé $N"; exit 1; }
-for f in poster.js moteur-post.js konva.min.js accueil.html; do curl "${A[@]}" -o /dev/null localhost:18096/static/$f; done
+# sans clé GIPHY, la recherche répond par une explication (422), pas par une panne
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -u essai:Essai*12345 "localhost:18096/api/giphy?q=fire")
+[ "$CODE" = 422 ] || { echo "GIPHY sans clé : attendu 422, reçu $CODE"; exit 1; }
+for f in poster.js moteur-post.js konva.min.js accueil.html editeur.js editeur.html; do curl "${A[@]}" -o /dev/null localhost:18096/static/$f; done
 curl "${A[@]}" localhost:18096/connexion | grep -q "Seasons Atelier"
 python3 - <<'PY'
 import urllib.request, base64

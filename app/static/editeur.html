@@ -21,19 +21,50 @@
 </div>
 
 <div class="editeur" id="editeur" hidden>
-  <aside class="liste-clips" id="liste-clips"></aside>
+  <aside class="liste-clips" id="liste-clips" tabindex="-1">
+    <div class="barre-selection" id="barre-selection" hidden>
+      <div class="sel-titre"><span id="sel-nombre"></span><button class="discret" id="sel-vider" title="Échap">Annuler</button></div>
+      <div class="sel-actions">
+        <button class="principal" id="sel-reunir" title="Les passages sont mis bout à bout, coupe franche entre eux">Réunir en une vidéo</button>
+        <button id="sel-ecarter">Écarter</button>
+        <button id="sel-supprimer">Supprimer</button>
+      </div>
+    </div>
+    <div class="aide aide-liste" id="aide-liste">Ctrl+clic ou les cases pour en choisir plusieurs · clic droit ou ⋯ pour le menu</div>
+    <div id="cartes"></div>
+    <details class="ecartes" id="ecartes" hidden><summary id="ecartes-titre"></summary><div id="cartes-ecartees"></div></details>
+  </aside>
+  <div class="menu-contexte" id="menu-contexte" hidden></div>
+  <div class="toast-ed" id="toast" hidden><span id="toast-texte"></span><button class="discret" id="toast-action" hidden></button></div>
 
   <section class="colonne-apercu">
     <div class="apercu" id="apercu">
       <video class="fond" id="video-fond" muted playsinline preload="auto"></video>
       <video class="principal" id="video" playsinline preload="auto"></video>
+      <div class="couche couche-teinte" id="couche-teinte"></div>
+      <canvas class="couche couche-grain" id="couche-grain" width="180" height="320"></canvas>
+      <div class="couche couche-vignette" id="couche-vignette"></div>
+      <div class="couche-stickers" id="couche-stickers"></div>
       <div class="sous-titre" id="sous-titre" title="Glisse pour déplacer les sous-titres"><span id="sous-titre-texte"></span></div>
+      <div class="apercu-exact" id="apercu-exact" hidden><img id="apercu-exact-img" alt=""><span>Image exacte du rendu, sans les textes · clique pour fermer</span></div>
     </div>
     <div class="lecture">
-      <button id="lire">Lire</button>
-      <div class="barre" id="barre"><div class="rempli" id="rempli"></div><div id="marques-coupes"></div></div>
+      <button id="lire" title="Espace">Lire</button>
       <span class="temps" id="temps">0:00 / 0:00</span>
+      <span class="flex1"></span>
+      <button class="discret" id="annuler" title="Ctrl+Z" disabled>Annuler</button>
+      <button class="discret" id="refaire" title="Ctrl+Y" disabled>Rétablir</button>
     </div>
+    <div class="pistes" id="pistes">
+      <div class="noms-pistes"><span>Passages</span><span>Sous-titres</span><span>Stickers</span></div>
+      <div class="voies" id="voies">
+        <div class="voie" id="voie-passages"></div>
+        <div class="voie" id="voie-lignes"></div>
+        <div class="voie" id="voie-stickers"></div>
+        <div class="tete-pistes" id="tete-pistes"></div>
+      </div>
+    </div>
+    <div class="raccourcis"><kbd>Espace</kbd> lire · <kbd>←</kbd><kbd>→</kbd> 1 s (<kbd>Maj</kbd> 0,1 s) · <kbd>I</kbd> <kbd>O</kbd> début / fin du passage · glisse les blocs pour les déplacer, leurs bords pour les allonger</div>
     <div class="frise-titre"><span>Vidéo entière</span><span id="temps-video">0:00</span></div>
     <div class="frise" id="frise"><div class="curseur-lecture" id="curseur-lecture"></div></div>
     <div class="nouvel-extrait">
@@ -48,25 +79,34 @@
       <div class="raison" id="raison"></div>
     </div>
 
-    <details class="panneau etape" open>
-      <summary><span class="numero">1</span>Extrait et cadrage</summary>
+    <details class="panneau etape" id="etape-extrait" open>
+      <summary><span class="numero">1</span>Passages et cadrage</summary>
+      <div class="liste-passages" id="liste-passages"></div>
+      <div class="ligne-reglage">
+        <label class="titre-reglage court" id="titre-passage">Passage</label>
+        <span class="aide" id="aide-passage"></span>
+      </div>
       <div class="ligne-reglage">
         <label class="titre-reglage">Début</label>
         <button data-borne="debut" data-pas="-1">-1 s</button><button data-borne="debut" data-pas="-0.2">-0,2</button>
         <span class="bornes" id="borne-debut"></span>
         <button data-borne="debut" data-pas="0.2">+0,2</button><button data-borne="debut" data-pas="1">+1 s</button>
-        <button class="discret" id="debut-ici" title="Commencer à la position de lecture">Ici</button>
+        <button class="discret" id="debut-ici" title="Commencer à la position de lecture (I)">Ici</button>
       </div>
       <div class="ligne-reglage">
         <label class="titre-reglage">Fin</label>
         <button data-borne="fin" data-pas="-1">-1 s</button><button data-borne="fin" data-pas="-0.2">-0,2</button>
         <span class="bornes" id="borne-fin"></span>
         <button data-borne="fin" data-pas="0.2">+0,2</button><button data-borne="fin" data-pas="1">+1 s</button>
-        <button class="discret" id="fin-ici" title="Finir à la position de lecture">Ici</button>
+        <button class="discret" id="fin-ici" title="Finir à la position de lecture (O)">Ici</button>
       </div>
       <div class="ligne-reglage">
         <label class="titre-reglage">Durée</label><span id="duree"></span>
         <button class="discret" id="bornes-proposees">Revenir à la proposition</button>
+      </div>
+      <div class="ligne-reglage">
+        <button id="passage-ajouter" title="Place la lecture sur la frise « Vidéo entière », hors des passages">Ajouter un passage à partir d'ici</button>
+        <button class="discret" id="passage-retirer">Retirer ce passage</button>
       </div>
       <div class="cadrage-plan">
         <div class="titre-plan"><span id="plan-titre">Cadrage</span><span class="aide" id="plan-periode"></span></div>
@@ -88,7 +128,7 @@
       </div>
     </details>
 
-    <details class="panneau etape" open>
+    <details class="panneau etape" id="etape-lignes" open>
       <summary><span class="numero">2</span>Sous-titres</summary>
       <div class="ligne-reglage">
         <label class="titre-reglage">Incruster</label>
@@ -96,10 +136,13 @@
       </div>
       <div class="onglets">
         <span class="choix" id="choix-langue"><button data-val="fr">Texte français</button><button data-val="en">Texte anglais</button></span>
-        <span class="aide">Clique sur un horaire pour y aller</span>
+        <span class="aide">Horaires de la vidéo finale : tape-les ou clique « ici »</span>
       </div>
       <div class="lignes" id="lignes"></div>
-      <div class="ligne-reglage" style="margin-top:8px"><button id="ajouter-ligne">Ajouter une ligne ici</button></div>
+      <div class="ligne-reglage" style="margin-top:8px">
+        <button id="ajouter-ligne">Ajouter une ligne ici</button>
+        <button class="discret" id="plus-apres" title="Retire les sous-titres après la position de lecture, en français et en anglais (par exemple quand la musique prend le relais)">Plus de sous-titres après ici</button>
+      </div>
     </details>
 
     <details class="panneau etape" id="etape-style" open>
@@ -138,8 +181,36 @@
       </div>
     </details>
 
+    <details class="panneau etape" id="etape-ambiance" open>
+      <summary><span class="numero">4</span>Ambiance et stickers</summary>
+      <p class="aide-etape">L'ambiance colore la vidéo, sous les stickers et les sous-titres.</p>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Ambiance</label>
+        <span class="choix" id="amb-preset"><button data-val="aucune">Aucune</button><button data-val="archive">Archive</button><button data-val="nb">Noir et blanc</button><button data-val="nuit">Nuit</button><button data-val="chaud">Chaud</button><button data-val="cinema">Cinéma</button></span>
+      </div>
+      <div class="curseur"><label>Intensité</label><input type="range" id="amb-intensite" min="0" max="1" step="0.05"><span id="amb-intensite-val"></span></div>
+      <div class="curseur"><label>Grain</label><input type="range" id="amb-grain" min="0" max="1" step="0.05"><span id="amb-grain-val"></span></div>
+      <div class="curseur"><label>Vignettage</label><input type="range" id="amb-vignette" min="0" max="1" step="0.05"><span id="amb-vignette-val"></span></div>
+      <div class="ligne-reglage">
+        <button class="discret" id="amb-exact">Voir l'image exacte</button>
+        <span class="aide">L'aperçu en direct est proche du rendu ; l'image exacte sort du moteur de rendu.</span>
+      </div>
+      <div class="titre-sous-etape">Stickers</div>
+      <div class="liste-stickers" id="liste-stickers"></div>
+      <div class="ligne-reglage">
+        <button id="sticker-ajouter">Ajouter un sticker ici</button>
+        <label class="bouton-fichier"><input type="file" id="sticker-fichier" accept="image/gif,image/png,image/webp" hidden><span>Importer un GIF ou PNG</span></label>
+      </div>
+      <div class="giphy" id="giphy" hidden>
+        <div class="ligne-reglage"><input type="search" id="giphy-q" class="flex1" placeholder="Rechercher (en anglais de préférence : fire, hearts, sparkles…)"><button class="discret" id="giphy-fermer">Fermer</button></div>
+        <div class="giphy-grille" id="giphy-grille"></div>
+        <div class="ligne-reglage"><button class="discret" id="giphy-plus" hidden>Plus de résultats</button><span class="flex1"></span><span class="giphy-credit">Powered by GIPHY</span></div>
+        <div class="message" id="giphy-message"></div>
+      </div>
+    </details>
+
     <div class="panneau etape-fixe">
-      <h3><span class="numero">4</span>Vidéo</h3>
+      <h3><span class="numero">5</span>Vidéo</h3>
       <div class="ligne-reglage">
         <label class="titre-reglage">Volume</label>
         <span class="choix" id="choix-volume"><button data-val="harmonise">Harmonisé (−14 LUFS)</button><button data-val="original">D'origine</button></span>
@@ -148,7 +219,7 @@
       <div class="actions">
         <button class="principal" id="valider">Créer la vidéo</button>
         <button id="ecarter">Écarter</button>
-        <button class="discret" id="supprimer-extrait" hidden>Supprimer cet extrait</button>
+        <button class="discret" id="supprimer-extrait">Supprimer cet extrait</button>
         <div class="progression" id="progression" hidden><div></div></div>
       </div>
       <div class="message" id="message"></div>
@@ -156,7 +227,7 @@
     </div>
 
     <div class="panneau etape-fixe" id="etape-couverture">
-      <h3><span class="numero">5</span>Couverture</h3>
+      <h3><span class="numero">6</span>Couverture</h3>
       <div class="couverture">
         <div class="colonne-couv">
           <div class="cadre-couverture">
@@ -231,7 +302,7 @@
     </div>
 
     <div class="panneau etape-fixe" id="etape-publication">
-      <h3><span class="numero">6</span>Brouillon dans Postiz</h3>
+      <h3><span class="numero">7</span>Brouillon dans Postiz</h3>
       <div id="zone-textes"></div>
       <p class="aide-etape" id="publication-verrou">Disponible une fois la vidéo créée.</p>
       <div id="publication-zone" hidden>

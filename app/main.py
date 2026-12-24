@@ -35,11 +35,13 @@ import polices
 import posts
 import posts_import
 import posts_publication
+import passages
+import stickers
 import publication
 import rendu
 import services
 from stockage import (COPIES, DONNEES, EXEMPLE_COUVERTURE, PROJETS, VERROU, chemin_source, dossier, ecrire, enregistrer_reglage, lire,
-                      modifier_clip, nom_fichier, reglages, style_sous_titres, tous_les_projets,
+                      modifier_clip, nom_fichier, nouvelle_couverture, reglages, style_sous_titres, tous_les_projets,
                       trouver_clip)
 
 STATIQUE = Path(__file__).parent / "static"
@@ -335,7 +337,7 @@ def voir_projet(pid: str):
     p.pop("transcription", None)
     p.pop("transcriptionPartielle", None)
     p["etape"] = analyse.ETAPES.get(p.get("etat"))
-    p["services"] = services.etat()
+    p["services"] = {**services.etat(), "giphy": bool(stickers.CLE)}
     return p
 
 
@@ -390,9 +392,43 @@ def _video_par_morceaux(f: Path, request: Request):
 
 
 # ---------------------------------------------------------------- extraits
-CHAMPS = {"titre", "description", "tags", "debut", "fin", "plans", "langueIncrustee", "lignes", "sousTitres",
-          "couverture", "publication", "ecran", "textesIA", "volume"}
-CHAMPS_VIDEO = {"debut", "fin", "plans", "langueIncrustee", "lignes", "sousTitres", "ecran", "volume"}  # à recréer si modifiés
+CHAMPS = {"titre", "description", "tags", "debut", "fin", "passages", "plans", "langueIncrustee", "lignes", "sousTitres",
+          "couverture", "publication", "ecran", "textesIA", "volume", "ambiance", "stickers", "lignesRetirees"}
+CHAMPS_VIDEO = {"debut", "fin", "passages", "plans", "langueIncrustee", "lignes", "sousTitres", "ecran", "volume",
+                "ambiance", "stickers"}  # à recréer si modifiés
+RE_STICKER = re.compile(r"[a-z0-9-]{4,60}\.(?:gif|png)")
+
+
+def _nombre(x, defaut, mini, maxi):
+    try:
+        v = float(x)
+        return defaut if v != v else max(mini, min(maxi, v))
+    except (TypeError, ValueError):
+        return defaut
+
+
+def _nettoyer_ambiance(v) -> dict:
+    v = v if isinstance(v, dict) else {}
+    return {"preset": v.get("preset") if v.get("preset") in rendu.AMBIANCES else "aucune",
+            "intensite": round(_nombre(v.get("intensite"), 0.7, 0, 1), 3),
+            "grain": round(_nombre(v.get("grain"), 0, 0, 1), 3), "vignette": round(_nombre(v.get("vignette"), 0, 0, 1), 3)}
+
+
+def _nettoyer_stickers(v, total: float) -> list[dict]:
+    res = []
+    for s in (v if isinstance(v, list) else [])[:30]:
+        if not isinstance(s, dict) or not RE_STICKER.fullmatch(str(s.get("fichier") or "")):
+            continue
+        d = round(_nombre(s.get("debut"), 0, 0, total), 3)
+        f = round(_nombre(s.get("fin"), min(total, d + 3), 0, total), 3)
+        if f - d < 0.1:
+            continue
+        res.append({"id": re.sub(r"[^a-z0-9]", "", str(s.get("id") or ""))[:16] or secrets.token_hex(4),
+                    "fichier": s["fichier"], "titre": str(s.get("titre") or "")[:80],
+                    "x": round(_nombre(s.get("x"), 0.5, -0.5, 1.5), 4), "y": round(_nombre(s.get("y"), 0.5, -0.5, 1.5), 4),
+                    "l": round(_nombre(s.get("l"), 0.35, 0.03, 1.5), 4), "ratio": round(_nombre(s.get("ratio"), 1, 0.05, 20), 4),
+                    "debut": d, "fin": f})
+    return res
 
 
 def _nettoyer_plans(v) -> list[dict]:
@@ -443,11 +479,29 @@ def enregistrer_clip(pid: str, n: int, corps: dict = Body(...)):
         en_cours = c["statut"] in ("en_file", "rendu")
         if en_cours and CHAMPS_VIDEO & set(corps):
             raise HTTPException(409, "Cet extrait est en cours de création")
+        if "passages" in corps:
+            ps = passages.nettoyer(corps["passages"], p["duree"])
+            if not ps:
+                raise HTTPException(422, "Passages illisibles")
+            passages.appliquer(c, ps)
         for k, v in corps.items():
-            if k not in CHAMPS:
+            if k not in CHAMPS or k == "passages":
                 continue
             if k in ("debut", "fin"):
                 v = round(max(0.0, min(p["duree"], float(v))), 3)
+                if passages.multiple(c):  # début du premier passage, fin du dernier
+                    ps = passages.liste(c)
+                    ps[0 if k == "debut" else -1][k] = v
+                    passages.appliquer(c, passages.nettoyer(ps, p["duree"]))
+                    continue
+            elif k == "ambiance":
+                v = _nettoyer_ambiance(v)
+            elif k == "lignesRetirees":  # zones vidées à la main : la transcription ne les remplit plus
+                v = [[round(_nombre(a, 0, 0, 1e6), 3), round(_nombre(b, 0, 0, 1e6), 3)]
+                     for a, b in (x for x in (v if isinstance(v, list) else []) if isinstance(x, (list, tuple)) and len(x) == 2)
+                     ][-200:]
+            elif k == "stickers":
+                v = _nettoyer_stickers(v, passages.duree(c))
             elif k == "plans":
                 v = _nettoyer_plans(v)
             elif k == "langueIncrustee" and v not in ("fr", "en", "aucune"):
@@ -471,7 +525,7 @@ def enregistrer_clip(pid: str, n: int, corps: dict = Body(...)):
                     continue
                 v = ecran.nettoyer_reglages(v, c.get("ecran") or ecran.reglages_par_defaut(c["titre"]))
             elif k == "couverture":
-                v = _nettoyer_couverture(v, c, c["fin"] - c["debut"])
+                v = _nettoyer_couverture(v, c, passages.duree(c))
             elif k == "publication":
                 pub = dict(c.get("publication") or {})
                 if "reseaux" in v:
@@ -484,9 +538,11 @@ def enregistrer_clip(pid: str, n: int, corps: dict = Body(...)):
                                   "texte": str(l.get("texte", ""))[:300]} for l in v.get(lg, []) if float(l["fin"]) > float(l["debut"])),
                                 key=lambda l: l["debut"]) for lg in ("fr", "en")}
             c[k] = v
-        if c["fin"] - c["debut"] < 3:
+        if passages.duree(c) < passages.DUREE_MINI_EXTRAIT:
             raise HTTPException(422, "Un extrait doit durer au moins 3 secondes")
-        if "debut" in corps or "fin" in corps:
+        if c.get("stickers"):  # passages raccourcis : les stickers restent dans la vidéo
+            c["stickers"] = _nettoyer_stickers(c["stickers"], passages.duree(c))
+        if "debut" in corps or "fin" in corps or "passages" in corps:
             completer_lignes(p, c)
         if CHAMPS_VIDEO & set(corps) and c["statut"] in ("pret", "erreur"):
             c["statut"] = "a_relire"  # modifié après création : à recréer
@@ -498,7 +554,10 @@ def completer_lignes(p: dict, c: dict) -> None:
     """Ajoute les sous-titres de la transcription sur la partie élargie de l'extrait, sans toucher aux lignes corrigées."""
     for lg in ("fr", "en"):
         existantes = c["lignes"].setdefault(lg, [])
+        retirees = c.get("lignesRetirees") or []
         for l in rendu.lignes_depuis_segments(p.get("segments", []), c["debut"], c["fin"], lg):
+            if any(min(l["fin"], b) - max(l["debut"], a) > 0.1 for a, b in retirees):
+                continue
             if all(l["fin"] - 0.1 <= e["debut"] or l["debut"] + 0.1 >= e["fin"] for e in existantes):
                 existantes.append(l)
         existantes.sort(key=lambda l: l["debut"])
@@ -533,7 +592,7 @@ def ajouter_clip(pid: str, corps: dict = Body(...)):
             f = min(segs, key=lambda x: abs(x["fin"] - fin))["fin"]
             debut = d if abs(d - debut) <= 2 else debut
             fin = f if abs(f - fin) <= 2 and f - debut >= 3 else fin
-        n = max((c["n"] for c in p["clips"]), default=0) + 1
+        n = _numero_libre(p)
         c = analyse.nouveau_clip(n, {"debut": debut, "fin": fin, "titre": f"Extrait {n}", "raison": "Choisi à la main."}, p)
         c["manuel"] = True
         p["clips"].append(c)
@@ -541,18 +600,132 @@ def ajouter_clip(pid: str, corps: dict = Body(...)):
     return c
 
 
+def _numero_libre(p: dict) -> int:
+    return max([c["n"] for c in p["clips"]] + [c["n"] for c in p.get("corbeille", [])], default=0) + 1
+
+
 @app.delete("/api/projets/{pid}/clips/{n}")
 def supprimer_clip(pid: str, n: int):
+    """L'extrait part dans la corbeille du projet (les 30 derniers), d'où « Annuler » peut le ressortir."""
     with VERROU:
         p = lire(pid)
         c = trouver_clip(p, n)
         if c["statut"] in ("en_file", "rendu"):
             raise HTTPException(409, "Cet extrait est en cours de création")
         p["clips"] = [x for x in p["clips"] if x["n"] != n]
+        corbeille = [*p.get("corbeille", []), {**c, "supprimeLe": time.time()}]
+        p["corbeille"] = corbeille[-30:]
+        purges = [x["n"] for x in corbeille[:-30]]
         ecrire(p)
-    for f in (PROJETS / pid).glob(f"*/extrait-{n}[.-]*"):
-        f.unlink(missing_ok=True)
+    for m in purges:  # sortis de la corbeille : leurs fichiers aussi
+        for f in (PROJETS / pid).glob(f"*/extrait-{m}[.-]*"):
+            f.unlink(missing_ok=True)
     return {"ok": True}
+
+
+@app.post("/api/projets/{pid}/clips/{n}/retablir")
+def retablir_clip(pid: str, n: int):
+    with VERROU:
+        p = lire(pid)
+        c = next((x for x in p.get("corbeille", []) if x["n"] == n), None)
+        if not c:
+            raise HTTPException(404, "Extrait introuvable dans la corbeille")
+        p["corbeille"] = [x for x in p["corbeille"] if x["n"] != n]
+        c.pop("supprimeLe", None)
+        p["clips"].append(c)
+        p["clips"].sort(key=lambda x: x["n"])
+        ecrire(p)
+    return c
+
+
+@app.post("/api/projets/{pid}/clips/reunir")
+def reunir_clips(pid: str, corps: dict = Body(...)):
+    """Un nouvel extrait fait des passages de plusieurs extraits, dans l'ordre de la vidéo (les originaux restent)."""
+    with VERROU:
+        p = lire(pid)
+        if p.get("type") == "ecran":
+            raise HTTPException(422, "Réunir des extraits n'est possible que pour les vidéos YouTube")
+        sources = sorted((trouver_clip(p, int(x)) for x in dict.fromkeys(corps.get("ns") or [])), key=lambda c: c["debut"])
+        if len(sources) < 2:
+            raise HTTPException(422, "Choisis au moins deux extraits à réunir")
+        ps = passages.nettoyer([pa for c in sources for pa in passages.liste(c)], p["duree"])
+        n = _numero_libre(p)
+        premier = sources[0]
+        c = analyse.nouveau_clip(n, {"debut": ps[0]["debut"], "fin": ps[-1]["fin"],
+                                     "titre": " + ".join(x["titre"] for x in sources)[:100],
+                                     "raison": "Réuni à partir de " + ", ".join(f"« {x['titre']} »" for x in sources) + "."}, p)
+        passages.appliquer(c, ps)
+        # cadrages : chaque passage garde celui de son extrait d'origine
+        plans = []
+        for i, src in enumerate(sources):
+            debut_src = passages.liste(src)[0]["debut"]
+            for j, pl in enumerate(rendu.plans_de(src)):
+                t = None if (i == 0 and j == 0) else (debut_src if j == 0 else pl["t"])
+                if t is not None and plans and t <= (plans[-1]["t"] or -1) + 0.3:
+                    continue
+                plans.append({**pl, "t": t})
+        c["plans"] = _nettoyer_plans(plans)
+        # sous-titres : les lignes (éventuellement corrigées) de chaque extrait, sur ses passages
+        for lg in ("fr", "en"):
+            lignes = []
+            for src in sources:
+                for l in src["lignes"].get(lg, []):
+                    if any(l["fin"] > pa["debut"] and l["debut"] < pa["fin"] for pa in passages.liste(src)):
+                        if not any(l["debut"] < x["fin"] - 0.05 and l["fin"] > x["debut"] + 0.05 for x in lignes):
+                            lignes.append(dict(l))
+            c["lignes"][lg] = sorted(lignes, key=lambda l: l["debut"])
+        for k in ("sousTitres", "langueIncrustee", "volume", "ambiance"):
+            if k in premier:
+                c[k] = json.loads(json.dumps(premier[k]))
+        c["manuel"] = True
+        c["couverture"] = nouvelle_couverture(c["titre"], passages.duree(c))
+        p["clips"].append(c)
+        ecrire(p)
+    return c
+
+
+@app.get("/api/giphy")
+def recherche_giphy(q: str = "", suite: int = 0):
+    return stickers.rechercher(q, suite)
+
+
+@app.post("/api/projets/{pid}/stickers/giphy")
+def sticker_giphy(pid: str, corps: dict = Body(...)):
+    lire(pid)
+    return stickers.depuis_giphy(pid, str(corps.get("id") or ""))
+
+
+@app.post("/api/projets/{pid}/stickers/fichier")
+async def sticker_fichier(pid: str, request: Request, nom: str = ""):
+    lire(pid)
+    octets = await _lire_corps(request, stickers.TAILLE_MAXI + 1)
+    return await asyncio.to_thread(stickers.importer, pid, octets, nom)
+
+
+@app.get("/api/projets/{pid}/stickers/{fichier}")
+def voir_sticker(pid: str, fichier: str):
+    lire(pid)
+    if not RE_STICKER.fullmatch(fichier):
+        raise HTTPException(404)
+    f = rendu.dossier_stickers(pid) / fichier
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="image/gif" if fichier.endswith(".gif") else "image/png",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.get("/api/projets/{pid}/clips/{n}/apercu.jpg")
+def apercu_exact(pid: str, n: int, t: float = 0):
+    """Image exacte de la vidéo finale à t (cadrage + ambiance) : la même que le rendu, sans les textes."""
+    import cv2
+    p = lire(pid)
+    if p.get("type") == "ecran":
+        raise HTTPException(422, "Réservé aux vidéos YouTube")
+    c = trouver_clip(p, n)
+    img = rendu.image_apercu(pid, c, max(0.0, min(passages.duree(c) - 0.05, t)))
+    img = cv2.resize(img, (540, int(round(540 * img.shape[0] / img.shape[1]))), interpolation=cv2.INTER_AREA)
+    ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return Response(jpg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/projets/{pid}/clips/{n}/valider")
@@ -670,12 +843,13 @@ def voir_image(pid: str, nom: str):
 def _image_extrait(pid: str, c: dict, t: float):
     """Image de l'extrait à t secondes de son début : même cadrage que la vidéo, sans les sous-titres."""
     p = lire(pid)
-    t = max(0.0, min(c["fin"] - c["debut"] - 0.05, t))
+    t = max(0.0, min(passages.duree(c) - 0.05, t))
     if p.get("type") == "ecran":
         if not rendu.video_finale(pid, c["n"]).exists():
             raise HTTPException(409, "Crée d'abord la vidéo")
         return ecran.image_finale(pid, t, c["n"])
-    return rendu.image_video(chemin_source(p), c["debut"] + t, rendu.filtre_image(p, c, c["debut"] + t))
+    s = passages.vers_source(c, t)
+    return rendu.image_video(chemin_source(p), s, rendu.filtre_image(p, c, s))
 
 
 @app.get("/api/projets/{pid}/clips/{n}/couverture/fond.jpg")

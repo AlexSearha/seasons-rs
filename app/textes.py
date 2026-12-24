@@ -4,6 +4,7 @@ Deux façons de faire :
 - automatique : Gemini (la clé ATELIER_GEMINI_CLE, offre gratuite) renvoie trois propositions, affichées dans l'appli ;
 - manuelle : la consigne est copiée pour être collée dans Gemini ou ChatGPT (sur le site, gratuit).
 """
+import passages
 import services
 
 LANGUES = {
@@ -55,7 +56,7 @@ def contexte(p: dict, c: dict, presentation: str) -> list[str]:
     lignes = []
     if presentation.strip():
         lignes.append("Qui publie (à garder en tête, sans le recopier tel quel) :\n" + presentation.strip())
-    duree = round(c["fin"] - c["debut"])
+    duree = round(passages.duree(c))
     if p.get("type") == "ecran":
         reg = c.get("ecran") or {}
         vue = VUES.get(reg.get("vue"), VUES["pianoroll"])

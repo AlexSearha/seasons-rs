@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 from fastapi import HTTPException
 
+import passages
 import polices
 from stockage import HAUTEUR, LARGEUR, PROJETS, chemin_source, lire, modifier_clip, trouver_clip
 
@@ -76,12 +77,15 @@ def lignes_depuis_segments(segments: list[dict], debut: float, fin: float, langu
 
 
 def lignes_visibles(c: dict, langue: str) -> list[dict]:
-    """Lignes de l'extrait, horaires ramenés au début de l'extrait."""
+    """Lignes de l'extrait, horaires de la vidéo finale (passages mis bout à bout)."""
     res = []
     for l in c["lignes"].get(langue, []):
-        d, f = max(l["debut"], c["debut"]), min(l["fin"], c["fin"])
-        if f - d >= 0.2 and l["texte"].strip():
-            res.append({"debut": d - c["debut"], "fin": f - c["debut"], "texte": l["texte"].strip()})
+        if not l["texte"].strip():
+            continue
+        for d, f in passages.morceaux_sortie(c, l["debut"], l["fin"]):
+            if f - d >= 0.2:
+                res.append({"debut": round(d, 3), "fin": round(f, 3), "texte": l["texte"].strip()})
+    res.sort(key=lambda l: l["debut"])
     return res
 
 
@@ -197,24 +201,91 @@ def _filtre_plan(p: dict, pl: dict, entree: str, sortie: str, k: str = "") -> st
 
 
 def filtre_image(p: dict, c: dict, t: float | None = None) -> str:
-    """Cadrage d'une image (pour la couverture) : celui du plan en cours à l'instant t de la vidéo d'origine."""
-    return _filtre_plan(p, plan_a(c, c["debut"] if t is None else t), "[0:v]", "[v]")
+    """Cadrage et ambiance d'une image (pour la couverture) : le plan en cours à l'instant t de la vidéo d'origine."""
+    amb = filtre_ambiance(c)
+    if not amb:
+        return _filtre_plan(p, plan_a(c, c["debut"] if t is None else t), "[0:v]", "[v]")
+    return _filtre_plan(p, plan_a(c, c["debut"] if t is None else t), "[0:v]", "[w]") + f";[w]{amb}[v]"
+
+
+def filtre_passage(p: dict, c: dict, debut: float, fin: float, entree: str, sortie: str, k: str = "") -> str:
+    """Cadrage d'un passage (lu depuis l'entrée `entree`, qui commence à `debut`) : un filtre par plan, mis bout à bout."""
+    coupes = [pl for pl in plans_de(c)[1:] if debut + 0.2 < pl["t"] < fin - 0.2]
+    if not coupes:
+        return _filtre_plan(p, plan_a(c, debut), f"{entree}fps=30,", sortie, k)
+    bornes = [0.0] + [round(pl["t"] - debut, 3) for pl in coupes] + [round(fin - debut, 3)]
+    plans = [plan_a(c, debut)] + coupes
+    n = len(plans)
+    morceaux = [f"{entree}fps=30,split={n}" + "".join(f"[s{k}_{i}]" for i in range(n))]
+    for i, pl in enumerate(plans):
+        f = f":end={bornes[i + 1]}" if i < n - 1 else ""
+        morceaux.append(_filtre_plan(p, pl, f"[s{k}_{i}]trim=start={bornes[i]}{f},setpts=PTS-STARTPTS,", f"[p{k}_{i}]", f"{k}_{i}"))
+    morceaux.append("".join(f"[p{k}_{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0{sortie}")
+    return ";".join(morceaux)
 
 
 def filtre_video(p: dict, c: dict) -> str:
-    """Cadrage de toute la vidéo : un filtre par plan, puis les plans mis bout à bout."""
-    coupes = [pl for pl in plans_de(c)[1:] if c["debut"] + 0.2 < pl["t"] < c["fin"] - 0.2]
-    if not coupes:
-        return _filtre_plan(p, plan_a(c, c["debut"]), "[0:v]", "[v]")
-    bornes = [0.0] + [round(pl["t"] - c["debut"], 3) for pl in coupes] + [round(c["fin"] - c["debut"], 3)]
-    plans = [plan_a(c, c["debut"])] + coupes
-    n = len(plans)
-    morceaux = [f"[0:v]fps=30,split={n}" + "".join(f"[s{i}]" for i in range(n))]
-    for i, pl in enumerate(plans):
-        fin = f":end={bornes[i + 1]}" if i < n - 1 else ""
-        morceaux.append(_filtre_plan(p, pl, f"[s{i}]trim=start={bornes[i]}{fin},setpts=PTS-STARTPTS,", f"[p{i}]", str(i)))
-    morceaux.append("".join(f"[p{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v]")
-    return ";".join(morceaux)
+    """Cadrage de la vidéo d'un extrait d'un seul passage (entrée 0), sortie [v]."""
+    return filtre_passage(p, c, c["debut"], c["fin"], "[0:v]", "[v]")
+
+
+# ---------------------------------------------------------------- ambiance (filtre d'image, sous les textes)
+AMBIANCES = ("aucune", "archive", "nb", "nuit", "chaud", "cinema")
+SEPIA = ((0.393, 0.769, 0.189), (0.349, 0.686, 0.168), (0.272, 0.534, 0.131))
+
+
+def ambiance_de(c: dict) -> dict:
+    a = c.get("ambiance") or {}
+    return {"preset": a.get("preset") if a.get("preset") in AMBIANCES else "aucune",
+            "intensite": float(a.get("intensite", 0.7)), "grain": float(a.get("grain", 0)), "vignette": float(a.get("vignette", 0))}
+
+
+def filtre_ambiance(c: dict) -> str:
+    """Chaîne de filtres ffmpeg de l'ambiance (vide si aucune). Même réglages que l'aperçu de la page."""
+    a = ambiance_de(c)
+    i, f = max(0.0, min(1.0, a["intensite"])), []
+    n = lambda x: f"{x:.4f}"
+    pr = a["preset"]
+    if pr == "archive" and i:
+        m = [[(1 - i) * (r == k) + i * SEPIA[r][k] for k in range(3)] for r in range(3)]
+        f.append("colorchannelmixer=" + ":".join(f"{c_}{k_}={n(m[r][k])}" for r, c_ in enumerate("rgb") for k, k_ in enumerate("rgb")))
+        f.append(f"eq=contrast={n(1 + 0.12 * i)}:brightness={n(-0.03 * i)}")
+    elif pr == "nb" and i:
+        f.append(f"hue=s={n(1 - i)}")
+        f.append(f"eq=contrast={n(1 + 0.15 * i)}")
+    elif pr == "nuit" and i:
+        f.append(f"eq=brightness={n(-0.1 * i)}:saturation={n(1 - 0.35 * i)}")
+        f.append(f"colorbalance=rs={n(-0.08 * i)}:gs={n(-0.02 * i)}:bs={n(0.12 * i)}:rm={n(-0.05 * i)}:bm={n(0.08 * i)}")
+    elif pr == "chaud" and i:
+        f.append(f"colorbalance=rs={n(0.08 * i)}:bs={n(-0.08 * i)}:rm={n(0.08 * i)}:gm={n(0.02 * i)}:bm={n(-0.08 * i)}:rh={n(0.05 * i)}:bh={n(-0.05 * i)}")
+        f.append(f"eq=saturation={n(1 + 0.12 * i)}")
+    elif pr == "cinema" and i:
+        f.append(f"eq=contrast={n(1 + 0.18 * i)}:saturation={n(1 - 0.12 * i)}")
+        f.append(f"colorbalance=rs={n(-0.06 * i)}:bs={n(0.08 * i)}:rh={n(0.08 * i)}:gh={n(0.02 * i)}:bh={n(-0.06 * i)}")
+    g = max(0.0, min(1.0, a["grain"]))
+    if g > 0.01:
+        f.append(f"noise=alls={round(4 + 26 * g)}:allf=t+u")
+    v = max(0.0, min(1.0, a["vignette"]))
+    if v > 0.01:
+        f.append(f"vignette=angle={n(0.25 + 0.6 * v)}")
+    return ",".join(f)
+
+
+# ---------------------------------------------------------------- stickers (GIF ou PNG transparents posés sur la vidéo)
+def dossier_stickers(pid: str) -> Path:
+    d = PROJETS / pid / "stickers"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def stickers_de(pid: str, c: dict, total: float) -> list[dict]:
+    res = []
+    for s in c.get("stickers") or []:
+        f = dossier_stickers(pid) / s["fichier"]
+        d, fin = max(0.0, s["debut"]), min(total, s["fin"])
+        if f.exists() and fin - d >= 0.1:
+            res.append({**s, "chemin": f, "debut": d, "fin": fin})
+    return res
 
 
 def image_video(f: Path, t: float, filtre: str | None = None) -> np.ndarray:
@@ -239,11 +310,37 @@ def video_finale(pid: str, n: int) -> Path:
 
 
 def rendre(pid: str, n: int) -> None:
+    """Vidéo 9:16 d'un extrait : chaque passage cadré, passages mis bout à bout (coupe franche), ambiance,
+    stickers, puis sous-titres par-dessus. Le son suit les passages."""
     p = lire(pid)
     c = trouver_clip(p, n)
     base = dossier_rendus(pid) / f"extrait-{n}"
-    duree = round(c["fin"] - c["debut"], 3)
-    filtre = filtre_video(p, c)
+    ps = passages.liste(c)
+    total = passages.duree(c)
+    source = str(chemin_source(p))
+    audio = bool(p.get("audio", True))
+    entrees, morceaux = [], []
+    for k, pa in enumerate(ps):
+        entrees += ["-ss", f"{pa['debut']:.3f}", "-t", f"{pa['fin'] - pa['debut']:.3f}", "-i", source]
+        morceaux.append(filtre_passage(p, c, pa["debut"], pa["fin"], f"[{k}:v]", f"[pv{k}]", str(k)))
+    if len(ps) == 1:
+        morceaux.append("[pv0]null[vc]")
+    else:
+        morceaux.append("".join(f"[pv{k}]" for k in range(len(ps))) + f"concat=n={len(ps)}:v=1:a=0[vc]")
+    courant = "vc"
+    amb = filtre_ambiance(c)
+    if amb:
+        morceaux.append(f"[{courant}]{amb}[va]")
+        courant = "va"
+    for j, s in enumerate(stickers_de(pid, c, total)):
+        k = len(ps) + j
+        entrees += (["-ignore_loop", "0"] if s["chemin"].suffix == ".gif" else ["-loop", "1"]) + ["-i", str(s["chemin"])]
+        largeur = max(8, round(s["l"] * LARGEUR / 2) * 2)
+        morceaux.append(f"[{k}:v]format=rgba,scale={largeur}:-1[sk{j}]")
+        x, y = f"{s['x'] * LARGEUR:.1f}-w/2", f"{s['y'] * HAUTEUR:.1f}-h/2"
+        morceaux.append(f"[{courant}][sk{j}]overlay=x={x}:y={y}:enable='between(t,{s['debut']:.3f},{s['fin']:.3f})'"
+                        f":shortest=1:format=auto[st{j}]")
+        courant = f"st{j}"
     langue = c.get("langueIncrustee", "aucune")
     if langue in ("fr", "en") and lignes_visibles(c, langue):
         st = c["sousTitres"]
@@ -251,15 +348,24 @@ def rendre(pid: str, n: int) -> None:
         ass = base.with_suffix(f".{langue}.ass")
         ass.write_text(fichier_ass(c, langue, st), "utf-8")
         chemin = str(ass).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-        filtre = filtre[:-3] + f"[w];[w]ass='{chemin}':fontsdir='{polices.dossier_pretes()}'[v]"
-    sortie = base.with_suffix(".tmp.mp4")
+        morceaux.append(f"[{courant}]ass='{chemin}':fontsdir='{polices.dossier_pretes()}'[v]")
+    else:
+        morceaux.append(f"[{courant}]null[v]")
+
     import volume
     modifier_clip(pid, n, message="Mesure du volume")
-    vol = volume.reglage(["-ss", f"{c['debut']:.3f}", "-t", f"{duree:.3f}", "-i", str(chemin_source(p))], c.get("volume"))
+    vol = volume.reglage_passages(source, [(pa["debut"], pa["fin"]) for pa in ps], c.get("volume")) if audio else None
     modifier_clip(pid, n, volumeInfo=vol)
-    son = ["-af", ",".join(volume.filtres(vol))] if vol else []
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{c['debut']:.3f}", "-i", str(chemin_source(p)),
-           "-t", f"{duree:.3f}", "-filter_complex", filtre, "-map", "[v]", "-map", "0:a?", *son,
+    son = volume.filtres(vol)
+    if audio:
+        if len(ps) == 1:
+            morceaux.append("[0:a]" + (",".join(son) if son else "anull") + "[a]")
+        else:
+            morceaux.append("".join(f"[{k}:a]" for k in range(len(ps))) + f"concat=n={len(ps)}:v=0:a=1"
+                            + ("," + ",".join(son) if son else "") + "[a]")
+    sortie = base.with_suffix(".tmp.mp4")
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *entrees,
+           "-filter_complex", ";".join(morceaux), "-map", "[v]", *(["-map", "[a]"] if audio else []), "-t", f"{total:.3f}",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30",
            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart",
            "-progress", "pipe:1", "-nostats", str(sortie)]
@@ -267,7 +373,7 @@ def rendre(pid: str, n: int) -> None:
     derniere = 0.0
     for ligne in proc.stdout:
         if ligne.startswith("out_time_us=") and ligne.strip()[12:].isdigit():
-            prog = min(0.99, int(ligne.strip()[12:]) / 1e6 / max(duree, 0.1))
+            prog = min(0.99, int(ligne.strip()[12:]) / 1e6 / max(total, 0.1))
             if prog - derniere >= 0.05:
                 derniere = prog
                 modifier_clip(pid, n, progression=round(prog, 2))
@@ -277,3 +383,13 @@ def rendre(pid: str, n: int) -> None:
     sortie.replace(base.with_suffix(".mp4"))
     for lg in ("fr", "en"):
         (base.parent / f"extrait-{n}.{lg}.srt").write_text(fichier_srt(c, lg), "utf-8")
+
+
+def image_apercu(pid: str, c: dict, u: float) -> np.ndarray:
+    """Image exacte de la vidéo finale à l'instant u (cadrage et ambiance, sans textes) : pour vérifier l'ambiance."""
+    p = lire(pid)
+    s = passages.vers_source(c, u)
+    filtre = _filtre_plan(p, plan_a(c, s), "[0:v]", "[w]")
+    amb = filtre_ambiance(c)
+    filtre += f";[w]{amb}[v]" if amb else ";[w]null[v]"
+    return image_video(chemin_source(p), s, filtre)

@@ -82,3 +82,26 @@ def filtres(r: dict | None) -> list[str]:
     if r["limiteur"]:
         f.append("alimiter=limit=0.84:attack=5:release=80:level=0")   # ≈ −1,5 dBFS, sans remonter le niveau
     return f
+
+
+def reglage_passages(source: str, morceaux: list[tuple[float, float]], mode: str | None) -> dict | None:
+    """Comme `reglage`, pour une vidéo faite de plusieurs passages : chaque passage est mesuré, puis les niveaux
+    sont combinés (moyenne d'énergie pondérée par la durée ; crête la plus haute)."""
+    entrees = [["-ss", f"{d:.3f}", "-t", f"{f - d:.3f}", "-i", source] for d, f in morceaux]
+    if len(entrees) == 1:
+        return reglage(entrees[0], mode)
+    if (mode or "harmonise") != "harmonise":
+        return None
+    mesures = [(m, f - d) for m, (d, f) in zip((mesurer(e) for e in entrees), morceaux) if m]
+    if not mesures:
+        return None
+    total = sum(t for _, t in mesures)
+    lufs = 10 * math.log10(sum(t * 10 ** (m["lufs"] / 10) for m, t in mesures) / total)
+    crete = max(m["crete"] for m, _ in mesures)
+    voulu = CIBLE - lufs
+    marge = CRETE - crete
+    gain = voulu if voulu <= marge else min(voulu, marge + RATTRAPAGE)
+    limiteur = gain > marge + 0.05
+    apres = lufs + gain - (0.5 if limiteur else 0)   # le limiteur retire un peu de niveau (estimé, pas mesuré)
+    return {"avant": round(lufs, 1), "gain": round(gain, 1), "apres": round(apres, 1), "cible": CIBLE,
+            "limiteur": limiteur, "atteint": abs(CIBLE - apres) < 0.5}
