@@ -20,7 +20,7 @@ Création de contenu pour Seasons : clips vidéo 9:16 depuis YouTube ou des capt
 
 Les données (projets, posts, médias, polices) vivent dans `/data`, monté depuis `/mnt/vol1/seasons-clips`.
 
-## Appliquer une nouvelle version reçue en fichier .patchs
+## Appliquer une nouvelle version reçue en fichier .patch
 
 Depuis le dossier du dépôt :
 
