@@ -69,6 +69,10 @@ async function charger() {
   document.title = `${S.titre} - Studio`;
   $('titre').textContent = S.titre;
   if (S.montage) { $('lien-editeur').hidden = false; $('lien-editeur').href = `/projet/${pid}`; }
+  if (S.depuis) {
+    $('depuis').hidden = false; $('depuis').href = `/projet/${encodeURIComponent(S.depuis.projet)}#${S.depuis.clip}`;
+    $('depuis').textContent = `extrait de « ${S.depuis.titreProjet || 'la vidéo YouTube'} »`;
+  }
   if (!['studio', 'a_relire'].includes(S.etat)) {
     $('studio').hidden = true; $('attente').hidden = false;
     $('texte-attente').innerHTML = S.etat === 'erreur'

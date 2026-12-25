@@ -1402,6 +1402,21 @@ def lancer_rushes(pid: str):
     return {"ok": True}
 
 
+@app.post("/api/projets/{pid}/clips/{n}/studio")
+def extrait_vers_studio(pid: str, n: int):
+    """« Envoyer au studio » : un nouveau projet de rushes à partir de cet extrait (l'extrait d'origine reste intact)."""
+    p = lire(pid)
+    if p.get("type") != "parole" or p.get("origine") == "rushes":
+        raise HTTPException(422, "Réservé aux vidéos YouTube parlées")
+    c = trouver_clip(p, n)
+    source = chemin_source(p)
+    nouveau = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
+    (PROJETS / nouveau).mkdir()
+    ecrire(studio.depuis_extrait(nouveau, p, c, source))
+    analyse.lancer(nouveau)
+    return {"id": nouveau}
+
+
 @app.get("/api/projets/{pid}/rushes.mp4")
 def video_rushes(pid: str, request: Request):
     _projet_rushes(pid)
@@ -1418,7 +1433,7 @@ def voir_studio(pid: str):
             "avancement": p.get("avancement"), "erreur": p.get("erreur"), "langue": p["langue"], "duree": p.get("duree"),
             "largeur": p.get("largeur"), "hauteur": p.get("hauteur"), "studio": p["studio"], "mots": p.get("mots") or [],
             "rushes": [{"nom": r["nom"], "taille": r["taille"]} for r in p.get("rushes", [])],
-            "montage": p.get("montage"), "profils": studio.PROFILS, "gemini": bool(services.GEMINI_CLE),
+            "montage": p.get("montage"), "profils": studio.PROFILS, "gemini": bool(services.GEMINI_CLE), "depuis": p.get("depuis"),
             "clips": len(p.get("clips", []))}
 
 

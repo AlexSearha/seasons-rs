@@ -249,6 +249,7 @@ async function charger() {
   document.title = `${projet.titre} - Seasons Atelier`;
   $('titre-projet').textContent = projet.titre;
   if (projet.origine === 'rushes') { $('lien-studio').hidden = false; $('lien-studio').href = `/projet/${pid}/studio`; }
+  $('envoyer-studio').hidden = projet.type !== 'parole' || projet.origine === 'rushes';
   if (projet.etat !== 'a_relire') {
     $('attente-projet').hidden = false;
     $('texte-attente').innerHTML = projet.etat === 'erreur'
@@ -1777,4 +1778,20 @@ $('couv-telle-quelle').addEventListener('click', async () => {
     toast('Ton image est choisie comme couverture.');
   } catch (err) { toast(err.message); }
   b.disabled = false;
+});
+
+
+// ---------------------------------------------------------------- « Envoyer au studio » : couper silences et tics d'un extrait YouTube
+$('envoyer-studio').addEventListener('click', async () => {
+  const c = clip();
+  const nb = passagesDe(c).length;
+  if (!confirm(`Créer un projet de montage à partir de « ${c.titre} »${nb > 1 ? ` (${nb} passages)` : ''} ?\n\n`
+    + 'Le studio repère les silences, les « euh » et les faux départs, que tu acceptes ou refuses. '
+    + 'Cet extrait-ci reste tel quel ; le montage arrive dans un nouveau projet.')) return;
+  await vider();
+  const b = $('envoyer-studio'); b.disabled = true;
+  try {
+    const rep = await api(`/api/projets/${pid}/clips/${c.n}/studio`, { method: 'POST' });
+    location.href = `/projet/${encodeURIComponent(rep.id)}/studio`;
+  } catch (e) { toast(e.message); b.disabled = false; }
 });

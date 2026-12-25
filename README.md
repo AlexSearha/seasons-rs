@@ -8,8 +8,8 @@ envoi à Postiz (« socials »).
 
 1. Envoi sur `main` : GitHub construit l'image, lance `tests/fumee.sh` dedans et publie
    `ghcr.io/<compte>/atelier:main` (pour essayer).
-2. Une étiquette `v0.13.0` publie `ghcr.io/<compte>/atelier:0.13.0` et `:latest`.
-3. Dans Dockge, stack `atelier`, panneau `.env` : `ATELIER_IMAGE_VERSION=0.13.0`, puis **Update**.
+2. Une étiquette `v0.14.0` publie `ghcr.io/<compte>/atelier:0.14.0` et `:latest`.
+3. Dans Dockge, stack `atelier`, panneau `.env` : `ATELIER_IMAGE_VERSION=0.14.0`, puis **Update**.
    Revenir en arrière : remettre l'ancien numéro, **Update**.
 
 ## Appliquer une nouvelle version reçue
@@ -17,10 +17,10 @@ envoi à Postiz (« socials »).
 Version livrée en fichier `.patch`, depuis le dossier du dépôt :
 
 ```
-git am "Atelier 0.13.0.patch"
-git tag v0.13.0
+git am "Atelier 0.14.0.patch"
+git tag v0.14.0
 git push
-git push origin v0.13.0
+git push origin v0.14.0
 ```
 
 (`git push --follow-tags` n'envoie pas une étiquette créée par `git tag v…` : il faut `git push origin v…`.)

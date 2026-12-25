@@ -57,6 +57,23 @@ def fichier_montage(pid: str) -> Path:
     return PROJETS / pid / "montage.mp4"
 
 
+def depuis_extrait(pid: str, p: dict, c: dict, source: Path) -> dict:
+    """Projet de rushes fait des passages d'un extrait YouTube : la vidéo est reprise sur le NAS, sans nouvel envoi."""
+    import os
+    import passages
+    q = nouveau_projet(pid, c["titre"], p.get("langue", "fr"), c.get("format", "9:16"))
+    cible = dossier(pid) / f"source{source.suffix.lower() or '.mp4'}"
+    try:
+        os.link(source, cible)  # même disque : aucune copie
+    except OSError:
+        shutil.copy2(source, cible)
+    ps = passages.liste(c)
+    q["rushes"] = [{"fichier": cible.name, "nom": f"{c['titre']}" + (f" · passage {k + 1}" if len(ps) > 1 else ""),
+                    "taille": cible.stat().st_size, "debut": pa["debut"], "fin": pa["fin"]} for k, pa in enumerate(ps)]
+    q["depuis"] = {"projet": p["id"], "titreProjet": p.get("titre"), "clip": c["n"]}
+    return q
+
+
 def nouveau_projet(pid: str, titre: str, langue: str, format_: str) -> dict:
     return {
         "id": pid, "creeLe": time.time(), "titre": titre, "type": "parole", "origine": "rushes",
@@ -129,7 +146,10 @@ def convertir(pid: str) -> None:
             filtres.append(f"split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=30:2,"
                            f"eq=brightness=-0.08[f];[b]scale={W}:{H}:force_original_aspect_ratio=decrease[v];"
                            f"[f][v]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={FPS}")
-        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(d / r["fichier"])]
+        cmd = ["ffmpeg", "-y", "-v", "error"]
+        if r.get("debut") is not None:  # morceau d'une vidéo déjà sur le NAS (extrait envoyé depuis un projet YouTube)
+            cmd += ["-ss", f"{float(r['debut']):.3f}", "-t", f"{float(r['fin']) - float(r['debut']):.3f}"]
+        cmd += ["-i", str(d / r["fichier"])]
         if not inf["audio"]:
             cmd += ["-f", "lavfi", "-i", f"anullsrc=r={SR}:cl=stereo"]
         cmd += ["-map", "0:v:0", "-map", "0:a:0" if inf["audio"] else "1:a:0", "-vf", ",".join(filtres),

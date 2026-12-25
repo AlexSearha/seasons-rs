@@ -506,3 +506,5 @@ kbd { font-family: inherit; font-size: 11px; border: 1px solid var(--bord); bord
   .colonne-video { position: static; }
   .texte-rushes { max-height: none; }
 }
+.entete .depuis { color: var(--doux); font-size: 13px; text-decoration: none; }
+.entete .depuis:hover { color: var(--accent); }
