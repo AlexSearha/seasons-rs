@@ -23,7 +23,29 @@
     <div class="onglets" id="onglets">
       <button type="button" class="actif" data-onglet="youtube">Vidéo YouTube</button>
       <button type="button" data-onglet="ecran">Partition / piano roll</button>
+      <button type="button" data-onglet="rushes">Rushes (montage)</button>
     </div>
+    <form id="formulaire-rushes" hidden>
+      <label class="champ">Tes rushes, dans l'ordre du montage (MP4, MOV… depuis ton PC ou ton téléphone)
+        <input type="file" id="fichiers-rushes" multiple accept="video/*,.mov,.mp4,.mkv,.m4v">
+      </label>
+      <ol class="liste-rushes" id="liste-rushes"></ol>
+      <label class="champ">Titre <input type="text" id="titre-rushes" maxlength="100" placeholder="ex. Noël sur les champs de bataille"></label>
+      <div class="grille-choix">
+        <div class="champ">Langue parlée
+          <span class="choix" data-champ="langueRushes"><button type="button" data-val="fr" class="actif">Français</button><button type="button" data-val="en">Anglais</button></span>
+        </div>
+        <div class="champ">Format de la vidéo
+          <span class="choix" data-champ="formatRushes"><button type="button" data-val="9:16" class="actif">Vertical 9:16</button><button type="button" data-val="16:9">Paysage 16:9</button></span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="principal" type="submit" id="envoyer-rushes">Envoyer et préparer</button>
+        <span class="aide" id="aide-rushes">Les rushes sont convertis, transcrits mot à mot, puis l'appli te propose les coupes (silences, « euh », faux départs) à accepter ou refuser.</span>
+      </div>
+      <div class="barre-progression" id="barre-rushes" hidden><span></span></div>
+      <p class="message erreur" id="erreur-rushes" hidden></p>
+    </form>
     <form id="formulaire-ecran" hidden>
       <label class="champ">Enregistrement d'écran de ton logiciel, avec le son (MP4, MOV, MKV, WebM)
         <input type="file" id="fichier-ecran" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mkv,.mov,.mp4" required>
@@ -103,6 +125,66 @@ $('onglets').addEventListener('click', (e) => {
   $('onglets').querySelectorAll('button').forEach((x) => x.classList.toggle('actif', x === b));
   $('formulaire').hidden = b.dataset.onglet !== 'youtube';
   $('formulaire-ecran').hidden = b.dataset.onglet !== 'ecran';
+  $('formulaire-rushes').hidden = b.dataset.onglet !== 'rushes';
+});
+
+// Rushes : plusieurs fichiers, rangés par nom (les téléphones les nomment par date), réordonnables avant l'envoi
+let rushes = [];
+const taille = (o) => o > 1e9 ? `${(o / 1e9).toFixed(1)} Go` : `${Math.round(o / 1e6)} Mo`;
+function afficherRushes() {
+  $('liste-rushes').innerHTML = rushes.map((f, i) => `<li><span class="nom-rush">${echap(f.name)}</span><span class="meta">${taille(f.size)}</span>
+    <button type="button" class="discret" data-monter="${i}" ${i ? '' : 'disabled'} title="Monter">↑</button>
+    <button type="button" class="discret" data-descendre="${i}" ${i < rushes.length - 1 ? '' : 'disabled'} title="Descendre">↓</button>
+    <button type="button" class="discret" data-retirer="${i}" title="Retirer">✕</button></li>`).join('');
+}
+$('fichiers-rushes').addEventListener('change', (e) => {
+  rushes = [...rushes, ...e.target.files].sort((a, b) => a.name.localeCompare(b.name, 'fr', { numeric: true }));
+  e.target.value = '';
+  afficherRushes();
+});
+$('liste-rushes').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const i = Number(b.dataset.monter ?? b.dataset.descendre ?? b.dataset.retirer);
+  if (b.dataset.retirer !== undefined) rushes.splice(i, 1);
+  else { const j = b.dataset.monter !== undefined ? i - 1 : i + 1; [rushes[i], rushes[j]] = [rushes[j], rushes[i]]; }
+  afficherRushes();
+});
+function envoyerFichier(url, f, progression) {
+  return new Promise((ok, ko) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) progression(ev.loaded / ev.total); };
+    xhr.onload = () => {
+      let rep = {}; try { rep = JSON.parse(xhr.responseText); } catch (_) {}
+      if (xhr.status >= 200 && xhr.status < 300) ok(rep); else ko(new Error(rep.erreur || `Erreur ${xhr.status}`));
+    };
+    xhr.onerror = () => ko(new Error('Envoi interrompu.'));
+    xhr.send(f);
+  });
+}
+$('formulaire-rushes').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!rushes.length) { $('erreur-rushes').textContent = 'Choisis au moins un rush.'; $('erreur-rushes').hidden = false; return; }
+  $('erreur-rushes').hidden = true; $('envoyer-rushes').disabled = true; $('barre-rushes').hidden = false;
+  const total = rushes.reduce((s, f) => s + f.size, 0);
+  try {
+    const { id } = await api('/api/rushes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      titre: $('titre-rushes').value.trim(), langue: choix.langueRushes || 'fr', format: choix.formatRushes || '9:16' }) });
+    let fait = 0;
+    for (const [k, f] of rushes.entries()) {
+      await envoyerFichier(`/api/projets/${encodeURIComponent(id)}/rushes?nom=${encodeURIComponent(f.name)}`, f, (x) => {
+        const pc = Math.round(100 * (fait + x * f.size) / total);
+        $('barre-rushes').firstElementChild.style.width = `${pc}%`;
+        $('aide-rushes').textContent = `Envoi du rush ${k + 1} sur ${rushes.length}… ${pc} %`;
+      });
+      fait += f.size;
+    }
+    await api(`/api/projets/${encodeURIComponent(id)}/rushes/lancer`, { method: 'POST' });
+    location.href = `/projet/${encodeURIComponent(id)}/studio`;
+  } catch (err) {
+    $('erreur-rushes').textContent = err.message; $('erreur-rushes').hidden = false;
+    $('envoyer-rushes').disabled = false; $('barre-rushes').hidden = true;
+  }
 });
 
 $('formulaire-ecran').addEventListener('submit', (e) => {
@@ -147,6 +229,8 @@ function etatProjet(p) {
   if (p.type === 'ecran' && ['attente', 'analyse'].includes(p.analyseEcran)) return '<span class="pastille rendu"><span class="rond"></span>Analyse de l\'écran</span>';
   if (p.type === 'ecran') return p.prets ? (p.envoyes ? 'Vidéo prête · dans Postiz' : 'Vidéo prête') : 'À régler';
   if (p.etat === 'erreur') return `<span class="pastille erreur">Erreur</span> <span class="erreur-texte">${echap(p.erreur)}</span>`;
+  if (p.etat === 'studio') return '<span class="pastille a_relire">Montage à relire</span>';
+  if (p.etat === 'rushes_envoi') return '<span class="pastille">Rushes pas encore envoyés</span>';
   if (p.etat !== 'a_relire') return `<span class="pastille rendu"><span class="rond"></span>${echap(p.etape || p.etat)}${p.avancement ? ' · ' + echap(p.avancement) : ''}</span>`;
   const morceaux = [`${p.clips} extrait${p.clips > 1 ? 's' : ''}`];
   if (p.aRelire) morceaux.push(`${p.aRelire} à relire`);
@@ -167,13 +251,14 @@ async function charger() {
       <div class="infos">
         <div class="titre">${echap(p.titre)}</div>
         <div class="meta">${new Date(p.creeLe * 1000).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}
-          · ${p.type === 'ecran' ? (p.vueEcran === 'partition' ? 'Partition' : 'Piano roll') : p.type === 'musique' ? 'Morceau' : 'Vidéo parlée'} · ${etatProjet(p)}</div>
+          · ${p.type === 'ecran' ? (p.vueEcran === 'partition' ? 'Partition' : 'Piano roll') : p.origine === 'rushes' ? 'Rushes' : p.type === 'musique' ? 'Morceau' : 'Vidéo parlée'} · ${etatProjet(p)}</div>
       </div>
       ${p.etat === 'erreur' ? `<button data-relancer="${echap(p.id)}">Relancer</button>` : ''}
       ${p.etat === 'a_relire' ? `<a href="/projet/${encodeURIComponent(p.id)}"><button class="principal">Ouvrir</button></a>` : ''}
-      ${['a_relire', 'erreur', 'attente'].includes(p.etat) ? `<button class="discret" data-supprimer="${echap(p.id)}">Supprimer</button>` : ''}
+      ${p.etat === 'studio' ? `<a href="/projet/${encodeURIComponent(p.id)}/studio"><button class="principal">Monter</button></a>` : ''}
+      ${['a_relire', 'erreur', 'attente', 'studio', 'rushes_envoi'].includes(p.etat) ? `<button class="discret" data-supprimer="${echap(p.id)}">Supprimer</button>` : ''}
     </div>`).join('');
-  if (liste.some((p) => !['a_relire', 'erreur'].includes(p.etat) || ['attente', 'analyse'].includes(p.analyseEcran))) minuterie = setTimeout(charger, 3000);
+  if (liste.some((p) => !['a_relire', 'erreur', 'studio', 'rushes_envoi'].includes(p.etat) || ['attente', 'analyse'].includes(p.analyseEcran))) minuterie = setTimeout(charger, 3000);
 }
 
 document.addEventListener('click', async (e) => {

@@ -4,7 +4,9 @@ const $ = (id) => document.getElementById(id);
 const echap = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const STATUTS = { a_relire: 'À relire', en_file: 'En attente', rendu: 'Création...', pret: 'Prête', erreur: 'Erreur', ecarte: 'Écarté' };
 const MARGE = 15;
-const LARGEUR = 1080, HAUTEUR = 1920, MARGE_COTES = 70;
+const MARGE_COTES = 70;
+let LARGEUR = 1080, HAUTEUR = 1920;  // taille de la vidéo finale de l'extrait affiché (9:16 ou 16:9)
+let filtreVideo = '';  // filtre CSS de l'ambiance, gardé quand le cadrage change le style de la vidéo
 
 let projet = null;
 let actif = null;
@@ -124,7 +126,7 @@ function lireTemps(txt) {  // « 1:02,5 », « 62.5 », « -0:01 »
 // ---------------------------------------------------------------- sauvegarde automatique et annuler / rétablir
 let enAttente = {};
 let minuterie = null;
-const CHAMPS_HISTORIQUE = ['titre', 'passages', 'plans', 'lignes', 'lignesRetirees', 'sousTitres', 'langueIncrustee', 'ambiance', 'stickers', 'volume'];
+const CHAMPS_HISTORIQUE = ['titre', 'passages', 'plans', 'lignes', 'lignesRetirees', 'sousTitres', 'langueIncrustee', 'ambiance', 'stickers', 'volume', 'format', 'propositionsPlans'];
 const historique = {};  // par extrait : { passe, futur, avant, rafale }
 const hist = (n) => historique[n] || (historique[n] = { passe: [], futur: [], avant: null, rafale: null });
 function instantane(c) {
@@ -132,8 +134,9 @@ function instantane(c) {
   for (const k of CHAMPS_HISTORIQUE) o[k] = k === 'passages' ? passagesDe(c) : c[k];
   return JSON.parse(JSON.stringify(o));
 }
-function noterHistorique(c, champs) {
+function noterHistorique(c, champs, nouvelleEtape = false) {
   if (!Object.keys(champs).some((k) => CHAMPS_HISTORIQUE.includes(k) || k === 'debut' || k === 'fin')) return;
+  if (nouvelleEtape) finirRafale(c);  // une décision (bouton) = une étape à annuler, même rapprochée de la précédente
   const h = hist(c.n);
   // une « rafale » (curseur qu'on glisse, texte qu'on tape) ne fait qu'une seule étape à annuler
   if (!h.rafale) { if (h.avant) { h.passe.push(h.avant); if (h.passe.length > 100) h.passe.shift(); } h.futur = []; }
@@ -188,10 +191,10 @@ function refaire() {
 $('annuler').addEventListener('click', annuler);
 $('refaire').addEventListener('click', refaire);
 
-function sauver(champs, immediat = false) {
+function sauver(champs, immediat = false, nouvelleEtape = false) {
   const c = clip();
   if (!c) return;
-  noterHistorique(c, champs);
+  noterHistorique(c, champs, nouvelleEtape);
   for (const [k, v] of Object.entries(champs)) {
     if (v && typeof v === 'object' && !Array.isArray(v) && c[k] && typeof c[k] === 'object' && !['lignes', 'ambiance'].includes(k)) {
       c[k] = { ...c[k], ...v };
@@ -245,6 +248,7 @@ async function charger() {
   try { projet = await api(`/api/projets/${pid}`); } catch (e) { $('titre-projet').textContent = e.message; return; }
   document.title = `${projet.titre} - Seasons Atelier`;
   $('titre-projet').textContent = projet.titre;
+  if (projet.origine === 'rushes') { $('lien-studio').hidden = false; $('lien-studio').href = `/projet/${pid}/studio`; }
   if (projet.etat !== 'a_relire') {
     $('attente-projet').hidden = false;
     $('texte-attente').innerHTML = projet.etat === 'erreur'
@@ -464,6 +468,12 @@ function afficherClip() {
     el.disabled = !ok;
   }
   $('apercu').classList.toggle('verrouille', !ok);
+  [LARGEUR, HAUTEUR] = c.format === '16:9' ? [1920, 1080] : [1080, 1920];
+  $('apercu').classList.toggle('paysage', c.format === '16:9');
+  for (const b of $('choix-format').querySelectorAll('button')) b.classList.toggle('actif', b.dataset.val === (c.format || '9:16'));
+  $('aide-format').textContent = c.format === '16:9' ? 'Vidéo YouTube classique (1920 x 1080)' : 'Reels, Shorts, TikTok (1080 x 1920)';
+  document.querySelector('.couverture').classList.toggle('paysage', c.format === '16:9');
+  $('couv-aide-format').textContent = `Recadrée en ${c.format === '16:9' ? '16:9 (miniature YouTube)' : '9:16'} et choisie pour Postiz.`;
   planEdite = indexPlan(video.currentTime);
   afficherPassages();
   afficherCadrage();
@@ -474,7 +484,9 @@ function afficherClip() {
   afficherStatut();
   afficherCouverture();
   afficherPublication();
+  afficherPropositionsPlans();
   afficherHistorique();
+  requestAnimationFrame(() => { dessinerSousTitre(); appliquerCadrageApercu(true); dessinerStickers(null, true); });
 }
 function ouvrirEtape(id, el = null) {
   const d = $(id); d.open = true;
@@ -574,7 +586,9 @@ function afficherPistes() {
       <span class="poignee g"></span><span class="etiq">${ps.length > 1 ? `${i + 1} · ` : ''}${fmt(p.debut)} → ${fmt(p.fin)}</span><span class="poignee d"></span></div>`).join('')
     + os.slice(1).map((o) => `<div class="coupe-passage" style="left:${pc(o)}" title="Coupe franche"></div>`).join('')
     + plans().slice(1).filter((x) => dansPassage(c, x.t))
-      .map((x) => `<div class="marque-coupe" data-coupe="${x.t}" style="left:${pc(versSortie(c, x.t))}" title="Changement de cadrage à ${fmt(versSortie(c, x.t))}"></div>`).join('');
+      .map((x) => `<div class="marque-coupe" data-coupe="${x.t}" style="left:${pc(versSortie(c, x.t))}" title="Changement de cadrage à ${fmt(versSortie(c, x.t))}"></div>`).join('')
+    + ((c.propositionsPlans || {}).liste || []).filter((x) => dansPassage(c, x.t))
+      .map((x) => `<div class="marque-coupe proposee" data-coupe="${x.t}" style="left:${pc(versSortie(c, x.t))}" title="Cut proposé : ${x.type === 'resserrer' ? 'resserrer' : 'élargir'} (${echap(x.raison)})"></div>`).join('');
   const lignes = lignesVue();
   $('voie-lignes').classList.toggle('eteinte', c.langueIncrustee === 'aucune');
   $('voie-lignes').title = c.langueIncrustee === 'aucune' ? 'Aucun sous-titre incrusté (étape 2)' : '';
@@ -946,10 +960,15 @@ function appliquerCadrageApercu(forcer = false) {
   if (!forcer && cle === cleApercu) return;
   cleApercu = cle;
   ap.classList.toggle('centre', pl.cadrage === 'centre');
-  if (pl.cadrage !== 'centre') { video.style.cssText = ''; return; }
+  const filtre = filtreVideo ? `;filter:${filtreVideo}` : '';
+  if (pl.cadrage !== 'centre') {  // image entière : le zoom agrandit l'image au centre (comme le rendu)
+    const z = Math.max(1, Math.min(3, pl.zoom || 1));
+    video.style.cssText = (z > 1.001 ? `transform:scale(${z})` : '') + filtre;
+    return;
+  }
   const [cw, ch, x, y] = zoneRecadrage(pl);
   const s = ap.clientHeight / ch;
-  video.style.cssText = `object-fit:fill;inset:auto;width:${projet.largeur * s}px;height:${projet.hauteur * s}px;left:${-x * s}px;top:${-y * s}px`;
+  video.style.cssText = `object-fit:fill;inset:auto;width:${projet.largeur * s}px;height:${projet.hauteur * s}px;left:${-x * s}px;top:${-y * s}px${filtre}`;
 }
 function afficherCadrage() {
   const c = clip(); const ps = plans(); const pl = ps[planEdite] || ps[0]; const ok = modifiable(c);
@@ -1140,7 +1159,8 @@ function afficherAmbiance() {
   for (const k of ['intensite', 'grain', 'vignette']) { $(`amb-${k}`).value = a[k]; $(`amb-${k}-val`).textContent = `${Math.round(a[k] * 100)} %`; }
   $('amb-intensite').disabled = a.preset === 'aucune' || !modifiable(clip());
   const [filtre, teinte] = filtresCss(a);
-  video.style.filter = filtre;
+  filtreVideo = filtre;
+  appliquerCadrageApercu(true);
   fond.style.filter = `blur(14px) brightness(.88) ${filtre}`;
   $('couche-teinte').style.background = teinte || 'none';
   $('couche-vignette').style.opacity = a.vignette;
@@ -1441,6 +1461,7 @@ function afficherCouverture() {
   for (const b of $('couv-base').querySelectorAll('button')) b.classList.toggle('actif', b.dataset.val === couv.base);
   for (const el of document.querySelectorAll('[data-base]')) el.hidden = el.dataset.base !== couv.base;
   $('couv-fichier-bouton').textContent = couv.image ? 'Changer d\'image' : 'Importer une image';
+  $('couv-telle-quelle').hidden = !(couv.base === 'image' && couv.image) || (vue && vue === couv.choisie && (props.find((x) => x.fichier === vue) || {}).importee);
   $('couv-temps').max = Math.max(0.1, dureeC(c) - 0.05);
   $('couv-temps').value = couv.temps;
   changerSrc($('couv-base-img'), urlBase());
@@ -1654,7 +1675,10 @@ $('envoyer-postiz').addEventListener('click', async () => {
   if (!(c.publication.reseaux || []).length) { toast('Coche au moins un réseau.'); return; }
   const date = dateChoisie();
   if (date && new Date(date) < new Date() && !confirm('Cette date est déjà passée. Envoyer quand même ?')) return;
-  if (!c.couverture.choisie && !confirm('Aucune couverture choisie : les réseaux prendront une image de la vidéo. Continuer ?')) return;
+  const avertir = c.couverture.base === 'image' && c.couverture.image
+    ? 'Ton image est chargée comme « image à adapter », mais elle n\'est pas choisie comme couverture : les réseaux prendront une image de la vidéo.\n\nPour l\'utiliser, clique « Utiliser telle quelle comme couverture » (étape 6).\n\nEnvoyer quand même ?'
+    : 'Aucune couverture choisie : les réseaux prendront une image de la vidéo. Continuer ?';
+  if (!c.couverture.choisie && !confirm(avertir)) return;
   if (c.publication.statut === 'envoye' && !confirm('Un brouillon a déjà été envoyé pour cet extrait. En créer un deuxième ?')) return;
   clearTimeout(minuterie); await envoyer();
   try {
@@ -1665,3 +1689,92 @@ $('envoyer-postiz').addEventListener('click', async () => {
 });
 
 charger();
+
+
+// ---------------------------------------------------------------- format de la vidéo finale (9:16 ou 16:9)
+brancherChoix('choix-format', (v) => {
+  const c = clip();
+  if ((c.format || '9:16') === v) return;
+  sauver({ format: v }, false, true);
+  afficherClip();
+  toast(v === '16:9' ? 'Format paysage 16:9 : vérifie le cadrage et la place des sous-titres.' : 'Format vertical 9:16.');
+});
+
+// ---------------------------------------------------------------- cuts visuels proposés (changements de cadre, sans retirer de temps)
+function afficherPropositionsPlans() {
+  const c = clip(); const ok = modifiable(c);
+  const liste = ((c.propositionsPlans || {}).liste || []).slice().sort((a, b) => a.t - b.t);
+  const dis = ok ? '' : 'disabled';
+  $('liste-props-plans').innerHTML = liste.map((x) => `
+    <div class="prop-plan" data-prop="${x.id}">
+      <button class="discret temps-prop" data-act="aller" title="Aller à ce moment">${fmt(versSortie(c, x.t))}</button>
+      <span class="type-prop ${x.type}">${x.type === 'resserrer' ? 'Resserrer' : 'Élargir'}</span>
+      <span class="raison-prop">${echap(x.raison)}</span>
+      <button class="discret" data-act="oui" title="Ajouter ce changement de cadre" ${dis}>Garder</button>
+      <button class="discret" data-act="non" title="Refuser" ${dis}>✕</button>
+    </div>`).join('');
+  $('plans-tout-accepter').hidden = $('plans-tout-refuser').hidden = !liste.length;
+  $('proposer-plans').textContent = liste.length ? 'Proposer à nouveau' : 'Proposer des cuts visuels';
+  $('proposer-plans').disabled = !ok;
+}
+function accepterPropositions(ids) {
+  const c = clip();
+  const liste = (c.propositionsPlans || {}).liste || [];
+  const ps = plans().map((x) => ({ ...x }));
+  const zoomLarge = Number(ps[0].zoom || 1);
+  for (const x of liste.filter((y) => ids.includes(y.id))) {
+    let base = ps[0];
+    for (const pl of ps.slice(1)) if (pl.t <= x.t + 1e-6) base = pl;
+    const zoom = x.type === 'resserrer' ? Math.min(3, Math.round(zoomLarge * 1.15 * 100) / 100) : zoomLarge;
+    ps.push({ ...base, t: x.t, zoom });
+  }
+  ps.sort((a, b) => (a.t ?? -1) - (b.t ?? -1));
+  sauver({ plans: ps, propositionsPlans: { ...(c.propositionsPlans || {}), liste: liste.filter((y) => !ids.includes(y.id)) } }, false, true);
+  planEdite = indexPlan(video.currentTime);
+  afficherCadrage(); afficherPropositionsPlans(); afficherPistes();
+}
+function refuserPropositions(ids) {
+  const c = clip();
+  const liste = (c.propositionsPlans || {}).liste || [];
+  sauver({ propositionsPlans: { ...(c.propositionsPlans || {}), liste: liste.filter((y) => !ids.includes(y.id)) } }, false, true);
+  afficherPropositionsPlans(); afficherPistes();
+}
+$('liste-props-plans').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
+  const id = b.closest('[data-prop]').dataset.prop;
+  const x = ((clip().propositionsPlans || {}).liste || []).find((y) => y.id === id); if (!x) return;
+  if (b.dataset.act === 'aller') { video.pause(); allerA(x.t + 0.05); lectureDansExtrait = true; }
+  if (b.dataset.act === 'oui') accepterPropositions([id]);
+  if (b.dataset.act === 'non') refuserPropositions([id]);
+});
+$('plans-tout-accepter').addEventListener('click', () => accepterPropositions(((clip().propositionsPlans || {}).liste || []).map((x) => x.id)));
+$('plans-tout-refuser').addEventListener('click', () => refuserPropositions(((clip().propositionsPlans || {}).liste || []).map((x) => x.id)));
+$('proposer-plans').addEventListener('click', async () => {
+  const b = $('proposer-plans'); b.disabled = true; const avant = b.textContent; b.textContent = 'Lecture du texte...';
+  await vider();
+  try {
+    const rep = await api(`/api/projets/${pid}/clips/${actif}/plans/proposer`, { method: 'POST' });
+    finirRafale(clip());
+    hist(actif).passe.push(instantane(clip()));  // « Annuler » peut retirer les propositions reçues
+    clip().propositionsPlans = rep.propositionsPlans;
+    hist(actif).avant = instantane(clip()); hist(actif).futur = [];
+    afficherHistorique();
+    const nb = (rep.propositionsPlans.liste || []).length;
+    toast(nb ? `${nb} cut${nb > 1 ? 's' : ''} visuel${nb > 1 ? 's' : ''} proposé${nb > 1 ? 's' : ''} : garde ceux qui te plaisent.` : 'Aucun cut à proposer ici.');
+  } catch (err) { toast(err.message); b.textContent = avant; }
+  b.disabled = false;
+  afficherPropositionsPlans(); afficherPistes();
+});
+
+// ---------------------------------------------------------------- « Mon image » est déjà une couverture finie
+$('couv-telle-quelle').addEventListener('click', async () => {
+  const b = $('couv-telle-quelle'); b.disabled = true;
+  await vider();
+  try {
+    const c = await api(`/api/projets/${pid}/clips/${actif}/couverture/telle-quelle`, { method: 'POST' });
+    clip().couverture = c.couverture; propositionVue = c.couverture.choisie;
+    afficherCouverture(); afficherListe();
+    toast('Ton image est choisie comme couverture.');
+  } catch (err) { toast(err.message); }
+  b.disabled = false;
+});

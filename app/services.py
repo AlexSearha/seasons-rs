@@ -149,19 +149,37 @@ def metube_copier(fichier: str, dest: Path) -> None:
 
 
 # ---------------------------------------------------------------- Whisper
-def whisper(audio: Path, langue: str) -> list[dict]:
+AMORCE_TICS = {"fr": "Euh, alors, hum, bon, ben... euh, du coup, voilà.", "en": "Um, uh, so, like, you know... um, well."}
+
+
+def whisper(audio: Path, langue: str, mots: bool = False) -> list[dict]:
+    """Segments de texte horodatés. Avec `mots`, chaque segment porte aussi ses mots (horaires mot à mot) et Whisper
+    est amorcé pour écrire les hésitations (euh, hum) au lieu de les effacer : c'est ce que lit le studio de rushes."""
     if not WHISPER_URL:
         raise ErreurService("Adresse de Whisper manquante (ATELIER_WHISPER_URL).")
     corps, type_ = _multipart(WHISPER_CHAMP, "audio.mp3", "audio/mpeg", audio.read_bytes())
-    params = urllib.parse.urlencode({"task": "transcribe", "language": langue, "output": "json", "encode": "true",
-                                     "vad_filter": "true", "response_format": "verbose_json"})
+    reglage = {"task": "transcribe", "language": langue, "output": "json", "encode": "true",
+               "vad_filter": "true", "response_format": "verbose_json"}
+    if mots:
+        reglage.update(word_timestamps="true", initial_prompt=AMORCE_TICS.get(langue, AMORCE_TICS["fr"]))
+    params = urllib.parse.urlencode(reglage)
     sep = "&" if "?" in WHISPER_URL else "?"
     code, rep = _requete(f"{WHISPER_URL}{sep}{params}", corps, {"Content-Type": type_}, "POST", 7200)
     if code >= 400:
         raise ErreurService(f"Whisper a répondu {code} : {rep[:300].decode('utf-8', 'replace')}")
     w = _json(rep, "Whisper")
-    segs = [{"debut": float(s["start"]), "fin": float(s["end"]), "texte": str(s.get("text") or "").strip()}
-            for s in (w.get("segments") or []) if "start" in s and "end" in s]
+    segs = []
+    for s in w.get("segments") or []:
+        if "start" not in s or "end" not in s:
+            continue
+        seg = {"debut": float(s["start"]), "fin": float(s["end"]), "texte": str(s.get("text") or "").strip()}
+        if mots:
+            seg["mots"] = [{"debut": float(m["start"]), "fin": float(m["end"]), "mot": str(m.get("word", m.get("text")) or "").strip()}
+                           for m in (s.get("words") or []) if "start" in m and "end" in m and str(m.get("word", m.get("text")) or "").strip()]
+        segs.append(seg)
+    if mots and segs and not any(s.get("mots") for s in segs):
+        raise ErreurService("Whisper ne renvoie pas les horaires des mots : il faut le moteur faster_whisper ou openai_whisper "
+                            "(variable ASR_ENGINE du conteneur Whisper).")
     return [s for s in segs if s["texte"] and s["fin"] > s["debut"]]
 
 

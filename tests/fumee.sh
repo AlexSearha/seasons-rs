@@ -27,7 +27,14 @@ N=$(curl "${A[@]}" localhost:18096/api/posts | python3 -c 'import json,sys; prin
 # sans clé GIPHY, la recherche répond par une explication (422), pas par une panne
 CODE=$(curl -s -o /dev/null -w '%{http_code}' -u essai:Essai*12345 "localhost:18096/api/giphy?q=fire")
 [ "$CODE" = 422 ] || { echo "GIPHY sans clé : attendu 422, reçu $CODE"; exit 1; }
-for f in poster.js moteur-post.js konva.min.js accueil.html editeur.js editeur.html; do curl "${A[@]}" -o /dev/null localhost:18096/static/$f; done
+# studio de rushes : création d'un projet, page du studio, état d'attente des rushes
+RID=$(curl "${A[@]}" -X POST -H 'Content-Type: application/json' -d '{"titre":"Fumee rushes","format":"16:9"}' localhost:18096/api/rushes | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])")
+curl "${A[@]}" "localhost:18096/api/projets/$RID/studio" | grep -q '"rushes_envoi"' || { echo "Studio : état inattendu"; exit 1; }
+curl "${A[@]}" -o /dev/null "localhost:18096/projet/$RID/studio" || { echo "Page du studio absente"; exit 1; }
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -u essai:Essai*12345 -X POST "localhost:18096/api/projets/$RID/rushes/lancer")
+[ "$CODE" = 422 ] || { echo "Lancer sans rush : attendu 422, reçu $CODE"; exit 1; }
+curl "${A[@]}" -X DELETE "localhost:18096/api/projets/$RID" >/dev/null || { echo "Suppression du projet de rushes impossible"; exit 1; }
+for f in poster.js moteur-post.js konva.min.js accueil.html editeur.js editeur.html studio.js studio.html; do curl "${A[@]}" -o /dev/null localhost:18096/static/$f; done
 curl "${A[@]}" localhost:18096/connexion | grep -q "Seasons Atelier"
 python3 - <<'PY'
 import urllib.request, base64

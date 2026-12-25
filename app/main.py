@@ -37,11 +37,12 @@ import posts_import
 import posts_publication
 import passages
 import stickers
+import studio
 import publication
 import rendu
 import services
 from stockage import (COPIES, DONNEES, EXEMPLE_COUVERTURE, PROJETS, VERROU, chemin_source, dossier, ecrire, enregistrer_reglage, lire,
-                      modifier_clip, nom_fichier, nouvelle_couverture, reglages, style_sous_titres, tous_les_projets,
+                      modifier_clip, modifier_projet, nom_fichier, nouvelle_couverture, reglages, style_sous_titres, tous_les_projets,
                       trouver_clip)
 
 STATIQUE = Path(__file__).parent / "static"
@@ -211,7 +212,19 @@ def accueil():
 @app.get("/projet/{pid}", response_class=HTMLResponse)
 def page_projet(pid: str):
     dossier(pid)
-    return _page("ecran.html" if lire(pid).get("type") == "ecran" else "editeur.html")
+    p = lire(pid)
+    if p.get("type") == "ecran":
+        return _page("ecran.html")
+    if p.get("origine") == "rushes" and not p.get("montage"):  # pas encore de montage : le studio
+        return RedirectResponse(f"/projet/{pid}/studio", 303)
+    return _page("editeur.html")
+
+
+@app.get("/projet/{pid}/studio", response_class=HTMLResponse)
+def page_studio(pid: str):
+    if lire(pid).get("origine") != "rushes":
+        raise HTTPException(404)
+    return _page("studio.html")
 
 
 @app.get("/static/{nom}")
@@ -290,7 +303,7 @@ def liste_projets():
         cl = p.get("clips", [])
         res.append({"id": p["id"], "titre": p["titre"], "creeLe": p["creeLe"], "etat": p.get("etat"),
                     "etape": analyse.ETAPES.get(p.get("etat")), "avancement": p.get("avancement"), "erreur": p.get("erreur"),
-                    "type": p["type"], "lien": p.get("lien"), "clips": len(cl),
+                    "type": p["type"], "lien": p.get("lien"), "clips": len(cl), "origine": p.get("origine"),
                     "analyseEcran": (p.get("analyseEcran") or {}).get("statut"),
                     "vueEcran": ((cl[0].get("ecran") or {}).get("vue") if cl and p["type"] == "ecran" else None),
                     "prets": sum(c["statut"] == "pret" for c in cl), "aRelire": sum(c["statut"] == "a_relire" for c in cl),
@@ -344,7 +357,7 @@ def voir_projet(pid: str):
 @app.delete("/api/projets/{pid}")
 def supprimer_projet(pid: str):
     p = lire(pid)
-    if p.get("etat") in analyse.ETAPES and p.get("etat") != "attente":
+    if p.get("etat") in analyse.ETAPES and p.get("etat") not in analyse.ETAPES_INACTIVES:
         raise HTTPException(409, "Ce projet est en cours de préparation, attends la fin ou une erreur")
     fichier = p.get("fichier")
     shutil.rmtree(dossier(pid))
@@ -393,9 +406,10 @@ def _video_par_morceaux(f: Path, request: Request):
 
 # ---------------------------------------------------------------- extraits
 CHAMPS = {"titre", "description", "tags", "debut", "fin", "passages", "plans", "langueIncrustee", "lignes", "sousTitres",
-          "couverture", "publication", "ecran", "textesIA", "volume", "ambiance", "stickers", "lignesRetirees"}
+          "couverture", "publication", "ecran", "textesIA", "volume", "ambiance", "stickers", "lignesRetirees",
+          "format", "propositionsPlans"}
 CHAMPS_VIDEO = {"debut", "fin", "passages", "plans", "langueIncrustee", "lignes", "sousTitres", "ecran", "volume",
-                "ambiance", "stickers"}  # à recréer si modifiés
+                "ambiance", "stickers", "format"}  # à recréer si modifiés
 RE_STICKER = re.compile(r"[a-z0-9-]{4,60}\.(?:gif|png)")
 
 
@@ -496,6 +510,11 @@ def enregistrer_clip(pid: str, n: int, corps: dict = Body(...)):
                     continue
             elif k == "ambiance":
                 v = _nettoyer_ambiance(v)
+            elif k == "format":
+                if v not in ("9:16", "16:9"):
+                    continue
+            elif k == "propositionsPlans":
+                v = v if isinstance(v, dict) else {}
             elif k == "lignesRetirees":  # zones vidées à la main : la transcription ne les remplit plus
                 v = [[round(_nombre(a, 0, 0, 1e6), 3), round(_nombre(b, 0, 0, 1e6), 3)]
                      for a, b in (x for x in (v if isinstance(v, list) else []) if isinstance(x, (list, tuple)) and len(x) == 2)
@@ -682,6 +701,60 @@ def reunir_clips(pid: str, corps: dict = Body(...)):
         p["clips"].append(c)
         ecrire(p)
     return c
+
+
+SYSTEME_PLANS = """Tu montes une vidéo face caméra (Seasons : musique orchestrale, ciné-concert sur la guerre, tutos de composition).
+Pour la rendre plus dynamique sans couper la parole, tu places des changements de cadre au début de certaines lignes :
+- "resserrer" : on se rapproche du visage (insistance, chute, mot fort, émotion, question au public) ;
+- "elargir" : on revient au cadre large (nouvelle idée, transition, énumération qui commence, retour au calme).
+Règles : alterne resserrer et elargir ; vise un changement toutes les 3 à 7 secondes environ ; jamais deux à moins de
+2 secondes ; pas de changement sur la toute première ligne. Donne une raison de 3 à 8 mots en français."""
+
+
+@app.post("/api/projets/{pid}/clips/{n}/plans/proposer")
+def proposer_plans(pid: str, n: int):
+    """Changements de cadre proposés aux bons endroits du texte (cuts visuels, sans retirer de temps)."""
+    p = lire(pid)
+    if p.get("type") == "ecran":
+        raise HTTPException(422, "Réservé aux vidéos parlées")
+    c = trouver_clip(p, n)
+    lg = c.get("langueIncrustee") if c.get("langueIncrustee") in ("fr", "en") else p.get("langue", "fr")
+    ps = passages.liste(c)
+    lignes = [l for l in c["lignes"].get(lg, []) if l.get("texte", "").strip()
+              and any(pa["debut"] <= l["debut"] < pa["fin"] - 1 for pa in ps)]
+    if len(lignes) < 3:
+        raise HTTPException(422, "Il faut des sous-titres dans l'extrait pour savoir où placer les cuts")
+    choix = []
+    if services.GEMINI_CLE:
+        texte = "\n".join(f"{i}|{passages.vers_sortie(c, l['debut']) or 0:.1f}s|{l['texte']}" for i, l in enumerate(lignes))
+        schema = {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+            "i": {"type": "INTEGER"}, "type": {"type": "STRING", "enum": ["resserrer", "elargir"]}, "raison": {"type": "STRING"}},
+            "required": ["i", "type", "raison"]}}
+        try:
+            rep = services.gemini_json({"systemInstruction": {"parts": [{"text": SYSTEME_PLANS}]},
+                                        "contents": [{"role": "user", "parts": [{"text": texte}]}],
+                                        "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json",
+                                                             "responseSchema": schema}})
+            choix = [(int(r["i"]), r["type"], str(r.get("raison") or "")[:80]) for r in rep
+                     if isinstance(r, dict) and 0 < int(r.get("i", 0)) < len(lignes) and r.get("type") in ("resserrer", "elargir")]
+        except (services.ErreurService, ValueError, TypeError):
+            choix = []
+    if not choix:  # sans Gemini : une fin de phrase sur deux, toutes les 4 secondes au moins
+        dernier, etat = lignes[0]["debut"], "elargir"
+        for i, l in enumerate(lignes[1:], 1):
+            if l["debut"] - dernier >= 4 and re.search(r"[.!?…]$", lignes[i - 1]["texte"].strip()):
+                etat = "resserrer" if etat == "elargir" else "elargir"
+                choix.append((i, etat, "fin de phrase"))
+                dernier = l["debut"]
+    existants = [pl["t"] for pl in rendu.plans_de(c)[1:]]
+    props, vus = [], []
+    for i, type_, raison in sorted(choix):
+        t = round(lignes[i]["debut"], 3)
+        if any(abs(t - x) < 2 for x in existants + vus):
+            continue
+        vus.append(t)
+        props.append({"id": secrets.token_hex(3), "t": t, "type": type_, "raison": raison})
+    return modifier_clip(pid, n, propositionsPlans={"liste": props, "faitLe": time.time()})
 
 
 @app.get("/api/giphy")
@@ -893,7 +966,9 @@ def _ajouter_proposition(pid: str, n: int, jpg: bytes, texte: str, importee: boo
 
 def format_couverture(p: dict, c: dict) -> str:
     """Couverture au format de la vidéo : 16:9 pour une vidéo partition / piano roll en paysage, sinon 9:16."""
-    return "16:9" if p.get("type") == "ecran" and (c.get("ecran") or {}).get("format") == "16:9" else "9:16"
+    if p.get("type") == "ecran":
+        return "16:9" if (c.get("ecran") or {}).get("format") == "16:9" else "9:16"
+    return "16:9" if c.get("format") == "16:9" else "9:16"
 
 
 def _consigne_clip(c: dict, avec_exemple: bool, p: dict | None = None) -> str:
@@ -943,6 +1018,22 @@ async def importer_couverture(pid: str, n: int, request: Request):
     except Exception:
         raise HTTPException(422, "Image illisible (JPEG, PNG ou WebP)")
     return _ajouter_proposition(pid, n, jpg, c["couverture"].get("texte") or "", importee=True, choisir=True)
+
+
+@app.post("/api/projets/{pid}/clips/{n}/couverture/telle-quelle")
+def couverture_telle_quelle(pid: str, n: int):
+    """« Mon image » est déjà une couverture finie : elle est recadrée au format de la vidéo et choisie pour Postiz."""
+    p = lire(pid)
+    c = trouver_clip(p, n)
+    cv = c["couverture"]
+    if cv.get("base") != "image" or not cv.get("image"):
+        raise HTTPException(422, "Importe d'abord ton image (« Mon image »)")
+    data = _fichier_dans(_dossier(pid, "images"), cv["image"]).read_bytes()
+    try:
+        jpg = couverture.en_couverture(data, format_couverture(p, c))
+    except Exception:
+        raise HTTPException(422, "Image illisible (JPEG, PNG ou WebP)")
+    return _ajouter_proposition(pid, n, jpg, cv.get("texte") or "", importee=True, choisir=True)
 
 
 def _generer(pid: str, n: int) -> None:
@@ -1250,6 +1341,133 @@ def voir_media(nom: str):
 @app.delete("/api/medias/{nom}")
 def supprimer_media(nom: str):
     posts.supprimer_media(nom)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- studio de rushes (montage par le texte)
+def _projet_rushes(pid: str) -> dict:
+    p = lire(pid)
+    if p.get("origine") != "rushes":
+        raise HTTPException(404, "Ce projet n'est pas un projet de rushes")
+    return p
+
+
+@app.post("/api/rushes")
+def creer_rushes(corps: dict = Body(...)):
+    pid = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
+    (PROJETS / pid).mkdir()
+    titre = str(corps.get("titre") or "").strip()[:100] or time.strftime("Rushes du %d/%m/%Y")
+    ecrire(studio.nouveau_projet(pid, titre, str(corps.get("langue") or "fr"), str(corps.get("format") or "9:16")))
+    return {"id": pid}
+
+
+@app.post("/api/projets/{pid}/rushes")
+async def recevoir_rush(pid: str, request: Request, nom: str = "rush.mp4"):
+    p = _projet_rushes(pid)
+    if p.get("etat") != "rushes_envoi":
+        raise HTTPException(409, "Les rushes de ce projet sont déjà envoyés")
+    ext = Path(nom).suffix.lower()
+    if ext not in studio.EXTENSIONS:
+        raise HTTPException(422, f"Format non pris en charge : {nom} (MP4, MOV, MKV, WEBM…)")
+    k = len(p.get("rushes") or []) + 1
+    cible = studio.dossier(pid) / f"brut-{k}-{secrets.token_hex(3)}{ext}"
+    taille = 0
+    try:
+        with open(cible, "wb") as f:
+            async for morceau in request.stream():
+                taille += len(morceau)
+                if taille > 20 * 1024 ** 3:
+                    raise HTTPException(413, "Rush trop gros (20 Go maximum)")
+                f.write(morceau)
+        if taille < 1024:
+            raise HTTPException(400, "Fichier vide")
+    except BaseException:
+        cible.unlink(missing_ok=True)
+        raise
+    with VERROU:
+        p = lire(pid)
+        p.setdefault("rushes", []).append({"fichier": cible.name, "nom": Path(nom).name[:120], "taille": taille})
+        ecrire(p)
+    return {"ok": True, "rushes": len(p["rushes"])}
+
+
+@app.post("/api/projets/{pid}/rushes/lancer")
+def lancer_rushes(pid: str):
+    p = _projet_rushes(pid)
+    if not p.get("rushes"):
+        raise HTTPException(422, "Envoie au moins un rush")
+    if p.get("etat") not in ("rushes_envoi", "erreur"):
+        raise HTTPException(409, "Préparation déjà lancée")
+    analyse.lancer(pid)
+    return {"ok": True}
+
+
+@app.get("/api/projets/{pid}/rushes.mp4")
+def video_rushes(pid: str, request: Request):
+    _projet_rushes(pid)
+    f = studio.fichier_rushes(pid)
+    if not f.exists():
+        raise HTTPException(404, "Rushes pas encore préparés")
+    return _video_par_morceaux(f, request)
+
+
+@app.get("/api/projets/{pid}/studio")
+def voir_studio(pid: str):
+    p = _projet_rushes(pid)
+    return {"id": pid, "titre": p["titre"], "etat": p.get("etat"), "etape": analyse.ETAPES.get(p.get("etat")),
+            "avancement": p.get("avancement"), "erreur": p.get("erreur"), "langue": p["langue"], "duree": p.get("duree"),
+            "largeur": p.get("largeur"), "hauteur": p.get("hauteur"), "studio": p["studio"], "mots": p.get("mots") or [],
+            "rushes": [{"nom": r["nom"], "taille": r["taille"]} for r in p.get("rushes", [])],
+            "montage": p.get("montage"), "profils": studio.PROFILS, "gemini": bool(services.GEMINI_CLE),
+            "clips": len(p.get("clips", []))}
+
+
+@app.put("/api/projets/{pid}/studio")
+def modifier_studio(pid: str, corps: dict = Body(...)):
+    with VERROU:
+        p = _projet_rushes(pid)
+        st = p["studio"]
+        if corps.get("profil") in studio.PROFILS:
+            st["profil"] = corps["profil"]
+        if "zoomAlterne" in corps:
+            st["zoomAlterne"] = bool(corps["zoomAlterne"])
+        if corps.get("format") in studio.FORMATS:
+            st["format"] = corps["format"]
+        par_id = {c["id"]: c for c in st["coupes"]}
+        for cid, choix in (corps.get("choix") or {}).items():
+            if cid in par_id:
+                par_id[cid]["choix"] = choix if choix in ("couper", "garder") else None
+        mots = p.get("mots") or []
+        for m in corps.get("manuelles") or []:  # mots barrés à la main : {i, j}
+            try:
+                i, j = int(m["i"]), int(m["j"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if 0 <= i <= j < len(mots):
+                n = 1 + max([int(c["id"][1:]) for c in st["coupes"]] or [0])
+                st["coupes"].append({"id": f"c{n}", "type": "manuel", "i": i, "j": j, "ia": None, "raison": "",
+                                     "texte": " ".join(x["mot"] for x in mots[i:j + 1])[:200], "choix": "couper"})
+        retirer = set(corps.get("retirer") or [])  # coupes manuelles annulées
+        st["coupes"] = [c for c in st["coupes"] if not (c["type"] == "manuel" and c["id"] in retirer)]
+        ecrire(p)
+    return {"studio": st}
+
+
+@app.post("/api/projets/{pid}/studio/monter")
+def monter_studio(pid: str):
+    p = _projet_rushes(pid)
+    if p.get("etat") not in ("studio", "a_relire", "erreur"):
+        raise HTTPException(409, "Le projet est en cours de préparation")
+    if not p.get("mots"):
+        raise HTTPException(409, "Rushes pas encore transcrits")
+    if any(c.get("statut") in ("en_file", "rendu") for c in p.get("clips", [])):
+        raise HTTPException(409, "Une vidéo de ce projet est en cours de création : attends la fin")
+    try:
+        studio.intervalles_gardes(p)
+    except studio.ErreurService as e:
+        raise HTTPException(422, str(e))
+    modifier_projet(pid, montageDemande=True)
+    analyse.lancer(pid)
     return {"ok": True}
 
 

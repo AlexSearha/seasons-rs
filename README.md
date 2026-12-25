@@ -1,14 +1,15 @@
 # Seasons Atelier
 
-L'atelier de création de Seasons : clips vidéo 9:16 depuis YouTube ou des captures de partition,
-éditeur de posts (carrousels, stories) avec modèles et dossiers, envoi à Postiz (« socials »).
+L'atelier de création de Seasons : vidéos 9:16 ou 16:9 depuis YouTube, des captures de partition ou des rushes
+tournés à la main (studio de montage par le texte), éditeur de posts (carrousels, stories) avec modèles et dossiers,
+envoi à Postiz (« socials »).
 
 ## Comment une version arrive sur le NAS
 
 1. Envoi sur `main` : GitHub construit l'image, lance `tests/fumee.sh` dedans et publie
    `ghcr.io/<compte>/atelier:main` (pour essayer).
-2. Une étiquette `v0.12.0` publie `ghcr.io/<compte>/atelier:0.12.0` et `:latest`.
-3. Dans Dockge, stack `atelier`, panneau `.env` : `ATELIER_IMAGE_VERSION=0.12.0`, puis **Update**.
+2. Une étiquette `v0.13.0` publie `ghcr.io/<compte>/atelier:0.13.0` et `:latest`.
+3. Dans Dockge, stack `atelier`, panneau `.env` : `ATELIER_IMAGE_VERSION=0.13.0`, puis **Update**.
    Revenir en arrière : remettre l'ancien numéro, **Update**.
 
 ## Appliquer une nouvelle version reçue
@@ -16,10 +17,10 @@ L'atelier de création de Seasons : clips vidéo 9:16 depuis YouTube ou des capt
 Version livrée en fichier `.patch`, depuis le dossier du dépôt :
 
 ```
-git am "Atelier 0.12.0.patch"
-git tag v0.12.0
+git am "Atelier 0.13.0.patch"
+git tag v0.13.0
 git push
-git push origin v0.12.0
+git push origin v0.13.0
 ```
 
 (`git push --follow-tags` n'envoie pas une étiquette créée par `git tag v…` : il faut `git push origin v…`.)
@@ -32,6 +33,8 @@ git push origin v0.12.0
 - `tests/fumee.sh` : vérifications de base lancées sur chaque image avant publication.
 
 Les réglages sont lus dans `ATELIER_<NOM>` (l'ancien préfixe `CLIPS_` est encore accepté).
+Le studio de rushes demande à Whisper les horaires des mots : le conteneur Whisper doit utiliser le moteur
+`faster_whisper` ou `openai_whisper` (variable `ASR_ENGINE`), sinon le studio l'indique clairement.
 `ATELIER_GIPHY_CLE` (facultatif) active la recherche de stickers GIPHY dans l'éditeur vidéo ; sans elle,
 on peut toujours importer ses propres GIF ou PNG.
 Les données (projets, posts, médias, polices) vivent dans `/data`, monté depuis le dossier du NAS.

@@ -24,6 +24,11 @@ polices.initialiser(DONNEES / "polices")
 VERROU = threading.RLock()
 LARGEUR, HAUTEUR = 1080, 1920
 
+
+def dimensions(c: dict) -> tuple[int, int]:
+    """Taille de la vidéo finale d'un extrait : 1080 x 1920 (9:16, Reels et Shorts) ou 1920 x 1080 (16:9, YouTube)."""
+    return (1920, 1080) if c.get("format") == "16:9" else (LARGEUR, HAUTEUR)
+
 STYLE_SOUS_TITRES = {
     "police": "montserrat", "poids": 800, "taille": 62, "couleur": "#ffffff",
     "contour": 5, "couleurContour": "#141414", "fond": False, "couleurFond": "#000000", "opaciteFond": 0.6,
@@ -196,6 +201,11 @@ def chemin_source(p: dict) -> Path:
         if not f.is_file():
             raise HTTPException(404, "Enregistrement introuvable")
         return f
+    if p.get("origine") == "rushes":  # le montage fait dans le studio, à défaut les rushes assemblés
+        for f in (PROJETS / p["id"] / "montage.mp4", PROJETS / p["id"] / "rushes" / "rushes.mp4"):
+            if f.is_file():
+                return f
+        raise HTTPException(404, "Rushes pas encore préparés")
     if not p.get("fichier"):
         raise HTTPException(404, "Vidéo pas encore téléchargée")
     for racine in (SOURCES, COPIES):

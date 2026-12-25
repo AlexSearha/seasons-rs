@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio - Seasons Atelier</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page-studio">
+<header class="entete">
+  <a href="/"><button class="discret">Projets</button></a>
+  <h1 id="titre">Chargement...</h1>
+  <a id="lien-editeur" hidden><button>Aller à l'éditeur</button></a>
+  <span class="etat-sauvegarde" id="sauvegarde"></span>
+</header>
+
+<div class="attente-projet" id="attente" hidden>
+  <div class="panneau"><h2>Préparation des rushes</h2><p id="texte-attente"></p>
+    <p class="meta">La page s'ouvre toute seule quand c'est prêt. Tu peux la fermer : une notification arrivera.</p></div>
+</div>
+
+<main class="studio" id="studio" hidden>
+  <section class="colonne-video">
+    <div class="cadre-video" id="cadre-video"><video id="video" playsinline preload="auto"></video></div>
+    <div class="lecture">
+      <button id="lire" title="Espace">Lire</button>
+      <span class="temps" id="temps">0:00</span>
+      <span class="flex1"></span>
+      <span class="choix petit" id="choix-ecoute" title="Écouter le montage (les coupes acceptées sont sautées) ou les rushes bruts">
+        <button data-val="montage" class="actif">Montage</button><button data-val="brut">Brut</button></span>
+    </div>
+    <div class="frise-studio" id="frise"><div class="tete" id="tete"></div></div>
+
+    <div class="panneau reglages-studio">
+      <div class="bilan" id="bilan"></div>
+      <div class="ligne-reglage">
+        <button class="principal" id="monter">Créer le montage</button>
+        <span class="aide" id="aide-monter"></span>
+      </div>
+      <p class="message erreur" id="erreur" hidden></p>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Profil</label>
+        <span class="choix" id="choix-profil"><button data-val="doux">Doux</button><button data-val="dynamique">Dynamique</button><button data-val="nerveux">Nerveux</button></span>
+      </div>
+      <p class="aide" id="aide-profil"></p>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Format</label>
+        <span class="choix" id="choix-format"><button data-val="9:16">Vertical 9:16</button><button data-val="16:9">Paysage 16:9</button></span>
+      </div>
+      <label class="case"><input type="checkbox" id="zoom-alterne"> Léger zoom une coupe sur deux (masque le saut d'image)</label>
+      <div class="ligne-reglage">
+        <button class="discret" id="tout-ia" title="Revenir aux avis de l'IA pour toutes les coupes">Revenir aux avis de l'IA</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="colonne-texte panneau">
+    <div class="tete-texte">
+      <h2>Le texte</h2>
+      <div class="legende">
+        <span class="puce coupe">coupé</span><span class="puce garde">gardé</span><span class="puce musique">musique dessous</span>
+      </div>
+    </div>
+    <p class="aide">Clique sur une marque pour couper ou garder. Clique sur un mot pour y aller.
+      Sélectionne des mots à la souris pour les couper toi-même. <kbd>Espace</kbd> lire.</p>
+    <div class="filtres" id="filtres"></div>
+    <div class="texte-rushes" id="texte"></div>
+  </section>
+</main>
+<button class="bouton-selection principal" id="couper-selection" hidden>Couper ces mots</button>
+<div class="toast-ed" id="toast" hidden><span id="toast-texte"></span><button class="discret" id="toast-action" hidden></button></div>
+
+<script src="/static/studio.js"></script>
+</body>
+</html>

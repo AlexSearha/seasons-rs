@@ -13,6 +13,7 @@
 <header class="entete">
   <a href="/"><button class="discret">Projets</button></a>
   <h1 id="titre-projet">Chargement...</h1>
+  <a id="lien-studio" hidden><button class="discret" title="Revoir les coupes du montage">Revenir au montage</button></a>
   <span class="etat-sauvegarde" id="sauvegarde"></span>
 </header>
 
@@ -81,6 +82,11 @@
 
     <details class="panneau etape" id="etape-extrait" open>
       <summary><span class="numero">1</span>Passages et cadrage</summary>
+      <div class="ligne-reglage">
+        <label class="titre-reglage">Format</label>
+        <span class="choix" id="choix-format"><button data-val="9:16">Vertical 9:16</button><button data-val="16:9">Paysage 16:9</button></span>
+        <span class="aide" id="aide-format"></span>
+      </div>
       <div class="liste-passages" id="liste-passages"></div>
       <div class="ligne-reglage">
         <label class="titre-reglage court" id="titre-passage">Passage</label>
@@ -125,6 +131,15 @@
           <button class="discret" id="supprimer-coupe">Supprimer cette coupe</button>
           <span class="aide">Coupe au moment de lecture : la suite peut avoir son propre cadrage.</span>
         </div>
+      </div>
+      <div class="cuts-visuels">
+        <div class="titre-sous-etape">Cuts visuels <span class="aide">resserrer ou élargir le cadre aux bons moments, sans retirer de temps</span></div>
+        <div class="ligne-reglage">
+          <button id="proposer-plans">Proposer des cuts visuels</button>
+          <button class="discret" id="plans-tout-accepter" hidden>Tout accepter</button>
+          <button class="discret" id="plans-tout-refuser" hidden>Tout refuser</button>
+        </div>
+        <div class="liste-props-plans" id="liste-props-plans"></div>
       </div>
     </details>
 
@@ -267,6 +282,7 @@
                 </div>
                 <div data-base="image">
                   <label class="bouton-fichier"><input type="file" id="couv-fichier" accept="image/jpeg,image/png,image/webp" hidden><span id="couv-fichier-bouton">Importer une image</span></label>
+                  <button class="principal" id="couv-telle-quelle" hidden title="Ton image est déjà une couverture finie : elle est recadrée et choisie pour Postiz">Utiliser telle quelle comme couverture</button>
                 </div>
               </div>
             </div>
@@ -288,7 +304,7 @@
                   <button class="discret" id="couv-copier-manuel">Copier</button>
                 </details></li>
               <li><label class="bouton-fichier principal"><input type="file" id="couv-importer" accept="image/jpeg,image/png,image/webp" hidden><span>Importer ma couverture</span></label>
-                <span class="aide">Recadrée en 9:16 et choisie pour Postiz.</span></li>
+                <span class="aide" id="couv-aide-format">Recadrée en 9:16 et choisie pour Postiz.</span></li>
             </ol>
           </div>
           <div class="actions" id="couv-bloc-ia" hidden>

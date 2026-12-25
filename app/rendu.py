@@ -1,4 +1,4 @@
-"""Sous-titres (SRT, ASS stylé) et création des vidéos verticales 9:16."""
+"""Sous-titres (SRT, ASS stylé) et création des vidéos des extraits, en 9:16 (vertical) ou 16:9 (paysage)."""
 import json
 import math
 import re
@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 import passages
 import polices
-from stockage import HAUTEUR, LARGEUR, PROJETS, chemin_source, lire, modifier_clip, trouver_clip
+from stockage import PROJETS, chemin_source, dimensions, lire, modifier_clip, trouver_clip
 
 CARACTERES_PAR_LIGNE = 26  # pour les fichiers .srt et le découpage des phrases longues
 MARGE_REGLAGE = 15.0       # secondes de transcription gardées de part et d'autre d'un extrait
@@ -119,6 +119,7 @@ def fichier_ass(c: dict, langue: str, st: dict) -> str:
         contour, bord, style_bord = couleur_ass(st["couleurContour"]), st["contour"], 1
     texte_c = couleur_ass(st["couleur"])
     taille = round(st["taille"] * polices.ratio_ligne(st["police"], st["poids"]), 2)
+    LARGEUR, HAUTEUR = dimensions(c)
     tete = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {LARGEUR}
@@ -175,8 +176,9 @@ def plan_a(c: dict, t: float) -> dict:
     return actif
 
 
-def zone_recadrage(p: dict, pl: dict) -> tuple[int, int, int, int]:
+def zone_recadrage(p: dict, pl: dict, dims: tuple[int, int] = (1080, 1920)) -> tuple[int, int, int, int]:
     """Rectangle (largeur, hauteur, x, y) pris dans la vidéo d'origine pour un plan « plein écran »."""
+    LARGEUR, HAUTEUR = dims
     W, H = p["largeur"], p["hauteur"]
     if W / H > LARGEUR / HAUTEUR:
         bw, bh = H * LARGEUR / HAUTEUR, H
@@ -189,37 +191,45 @@ def zone_recadrage(p: dict, pl: dict) -> tuple[int, int, int, int]:
     return cw, ch, x, y
 
 
-def _filtre_plan(p: dict, pl: dict, entree: str, sortie: str, k: str = "") -> str:
+def _filtre_plan(p: dict, pl: dict, entree: str, sortie: str, k: str = "", dims: tuple[int, int] = (1080, 1920)) -> str:
+    LARGEUR, HAUTEUR = dims
     if pl.get("cadrage") == "centre":
-        cw, ch, x, y = zone_recadrage(p, pl)
+        cw, ch, x, y = zone_recadrage(p, pl, dims)
         return f"{entree}crop={cw}:{ch}:{x}:{y},scale={LARGEUR}:{HAUTEUR},setsar=1{sortie}"
+    z = max(1.0, min(3.0, float(pl.get("zoom", 1) or 1)))
+    devant = f"scale={LARGEUR}:{HAUTEUR}:force_original_aspect_ratio=decrease"
+    if z > 1.001:  # image entière agrandie (resserrement) : on garde le centre, dans la limite du cadre
+        devant += (f",scale=trunc(iw*{z:.3f}/2)*2:trunc(ih*{z:.3f}/2)*2,"
+                   f"crop=min(iw\\,{LARGEUR}):min(ih\\,{HAUTEUR})")
     return (f"{entree}split[a{k}][b{k}];"
             f"[a{k}]scale={LARGEUR}:{HAUTEUR}:force_original_aspect_ratio=increase,crop={LARGEUR}:{HAUTEUR},"
             f"boxblur=30:2,eq=brightness=-0.08[fond{k}];"
-            f"[b{k}]scale={LARGEUR}:{HAUTEUR}:force_original_aspect_ratio=decrease[av{k}];"
+            f"[b{k}]{devant}[av{k}];"
             f"[fond{k}][av{k}]overlay=(W-w)/2:(H-h)/2,setsar=1{sortie}")
 
 
 def filtre_image(p: dict, c: dict, t: float | None = None) -> str:
     """Cadrage et ambiance d'une image (pour la couverture) : le plan en cours à l'instant t de la vidéo d'origine."""
     amb = filtre_ambiance(c)
+    pl = plan_a(c, c["debut"] if t is None else t)
     if not amb:
-        return _filtre_plan(p, plan_a(c, c["debut"] if t is None else t), "[0:v]", "[v]")
-    return _filtre_plan(p, plan_a(c, c["debut"] if t is None else t), "[0:v]", "[w]") + f";[w]{amb}[v]"
+        return _filtre_plan(p, pl, "[0:v]", "[v]", dims=dimensions(c))
+    return _filtre_plan(p, pl, "[0:v]", "[w]", dims=dimensions(c)) + f";[w]{amb}[v]"
 
 
 def filtre_passage(p: dict, c: dict, debut: float, fin: float, entree: str, sortie: str, k: str = "") -> str:
     """Cadrage d'un passage (lu depuis l'entrée `entree`, qui commence à `debut`) : un filtre par plan, mis bout à bout."""
     coupes = [pl for pl in plans_de(c)[1:] if debut + 0.2 < pl["t"] < fin - 0.2]
+    dims = dimensions(c)
     if not coupes:
-        return _filtre_plan(p, plan_a(c, debut), f"{entree}fps=30,", sortie, k)
+        return _filtre_plan(p, plan_a(c, debut), f"{entree}fps=30,", sortie, k, dims)
     bornes = [0.0] + [round(pl["t"] - debut, 3) for pl in coupes] + [round(fin - debut, 3)]
     plans = [plan_a(c, debut)] + coupes
     n = len(plans)
     morceaux = [f"{entree}fps=30,split={n}" + "".join(f"[s{k}_{i}]" for i in range(n))]
     for i, pl in enumerate(plans):
         f = f":end={bornes[i + 1]}" if i < n - 1 else ""
-        morceaux.append(_filtre_plan(p, pl, f"[s{k}_{i}]trim=start={bornes[i]}{f},setpts=PTS-STARTPTS,", f"[p{k}_{i}]", f"{k}_{i}"))
+        morceaux.append(_filtre_plan(p, pl, f"[s{k}_{i}]trim=start={bornes[i]}{f},setpts=PTS-STARTPTS,", f"[p{k}_{i}]", f"{k}_{i}", dims))
     morceaux.append("".join(f"[p{k}_{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0{sortie}")
     return ";".join(morceaux)
 
@@ -310,7 +320,7 @@ def video_finale(pid: str, n: int) -> Path:
 
 
 def rendre(pid: str, n: int) -> None:
-    """Vidéo 9:16 d'un extrait : chaque passage cadré, passages mis bout à bout (coupe franche), ambiance,
+    """Vidéo d'un extrait (9:16 ou 16:9) : chaque passage cadré, passages mis bout à bout (coupe franche), ambiance,
     stickers, puis sous-titres par-dessus. Le son suit les passages."""
     p = lire(pid)
     c = trouver_clip(p, n)
@@ -319,6 +329,7 @@ def rendre(pid: str, n: int) -> None:
     total = passages.duree(c)
     source = str(chemin_source(p))
     audio = bool(p.get("audio", True))
+    LARGEUR, HAUTEUR = dimensions(c)
     entrees, morceaux = [], []
     for k, pa in enumerate(ps):
         entrees += ["-ss", f"{pa['debut']:.3f}", "-t", f"{pa['fin'] - pa['debut']:.3f}", "-i", source]
@@ -389,7 +400,7 @@ def image_apercu(pid: str, c: dict, u: float) -> np.ndarray:
     """Image exacte de la vidéo finale à l'instant u (cadrage et ambiance, sans textes) : pour vérifier l'ambiance."""
     p = lire(pid)
     s = passages.vers_source(c, u)
-    filtre = _filtre_plan(p, plan_a(c, s), "[0:v]", "[w]")
+    filtre = _filtre_plan(p, plan_a(c, s), "[0:v]", "[w]", dims=dimensions(c))
     amb = filtre_ambiance(c)
     filtre += f";[w]{amb}[v]" if amb else ";[w]null[v]"
     return image_video(chemin_source(p), s, filtre)

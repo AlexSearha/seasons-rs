@@ -28,7 +28,12 @@ ETAPES = {
     "traduction": "Nettoyage et traduction des sous-titres",
     "selection": "Choix des meilleurs passages",
     "musique": "Repérage des moments forts du morceau",
+    "rushes_envoi": "En attente des rushes",
+    "conversion": "Préparation des rushes",
+    "coupes": "Repérage des coupes possibles",
+    "montage": "Création du montage",
 }
+ETAPES_INACTIVES = {"attente", "rushes_envoi"}  # rien ne tourne : le projet peut être supprimé
 FILE = queue.Queue()
 
 
@@ -39,7 +44,7 @@ def lancer(pid: str) -> None:
 
 def reprendre_au_demarrage() -> None:
     for p in tous_les_projets():
-        if p.get("etat") in ETAPES:
+        if p.get("etat") in ETAPES and p.get("etat") != "rushes_envoi":
             FILE.put(p["id"])
 
 
@@ -75,6 +80,18 @@ def _etape(pid: str, etape: str, avancement: str | None = None) -> None:
 # ---------------------------------------------------------------- étapes
 def preparer(pid: str) -> None:
     p = lire(pid)
+    if p.get("origine") == "rushes":  # studio de rushes : préparation, ou montage demandé depuis le studio
+        import studio
+        if p.get("montageDemande"):
+            studio.monter(pid, _etape)
+            p = modifier_projet(pid, montageDemande=False)
+            services.notifier("Montage prêt", f"{p['titre']}\n{(p.get('montage') or {}).get('coupes', 0)} coupe(s).",
+                              f"{URL_PUBLIQUE}/projet/{pid}")
+        else:
+            studio.preparer(pid, _etape)
+            p = lire(pid)
+            services.notifier("Rushes prêts à monter", p["titre"], f"{URL_PUBLIQUE}/projet/{pid}/studio")
+        return
     if not p.get("fichier"):
         telecharger(pid)
     p = lire(pid)
@@ -134,7 +151,7 @@ def points_de_coupe(audio: Path, duree: float, longueur: float = DECOUPE) -> lis
     return coupes + [duree]
 
 
-def transcrire_par_morceaux(pid: str, audio: Path, duree: float, langue: str) -> list[dict]:
+def transcrire_par_morceaux(pid: str, audio: Path, duree: float, langue: str, mots: bool = False) -> list[dict]:
     """Envoie le son à Whisper morceau par morceau (moins de mémoire, reprise possible là où ça s'est arrêté)."""
     p = lire(pid)
     partiel = p.get("transcriptionPartielle") or {}
@@ -151,10 +168,14 @@ def transcrire_par_morceaux(pid: str, audio: Path, duree: float, langue: str) ->
                             "-ac", "1", "-ar", "16000", "-b:a", "48k", str(morceau)], capture_output=True, text=True, timeout=600)
         if r.returncode:
             raise ErreurService("Découpage du son impossible : " + r.stderr[-300:])
-        for s in services.whisper(morceau, langue):
+        for s in services.whisper(morceau, langue, mots):
             debut, fin = round(s["debut"] + a, 3), round(min(s["fin"] + a, b), 3)
             if fin > debut:
-                segments.append({"debut": debut, "fin": fin, "texte": s["texte"]})
+                seg = {"debut": debut, "fin": fin, "texte": s["texte"]}
+                if mots:
+                    seg["mots"] = [{"debut": round(m["debut"] + a, 3), "fin": round(min(m["fin"] + a, b), 3), "mot": m["mot"]}
+                                   for m in s.get("mots", []) if m["fin"] + a > m["debut"] + a]
+                segments.append(seg)
         morceau.unlink(missing_ok=True)
         modifier_projet(pid, transcriptionPartielle={"coupes": coupes, "segments": segments, "faits": k + 1})
     modifier_projet(pid, transcriptionPartielle=None)
