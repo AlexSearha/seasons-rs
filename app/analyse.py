@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 import services
+import taches
 from rendu import lignes_depuis_segments, sonder
 from services import ErreurService
 from stockage import COPIES, PROJETS, chemin_source, lire, modifier_projet, nouvelle_couverture, reglages, \
@@ -34,6 +35,7 @@ ETAPES = {
     "montage": "Création du montage",
 }
 ETAPES_INACTIVES = {"attente", "rushes_envoi"}  # rien ne tourne : le projet peut être supprimé
+ETAPES_ANNULABLES = set(ETAPES) - {"rushes_envoi"}  # en file ou en cours : « Annuler » est proposé
 FILE = queue.Queue()
 
 
@@ -48,24 +50,52 @@ def reprendre_au_demarrage() -> None:
             FILE.put(p["id"])
 
 
+def cle(pid: str) -> str:
+    return f"projet:{pid}"
+
+
+def annuler(pid: str) -> None:
+    """Arrête la préparation (en file ou en cours). Le travail déjà fait est gardé : « Relancer » reprend là."""
+    taches.annuler(cle(pid))
+    if lire(pid).get("montageDemande"):  # montage demandé depuis le studio : on y revient, rien n'est perdu
+        modifier_projet(pid, etat="studio", erreur=None, avancement=None, montageDemande=False)
+    else:
+        modifier_projet(pid, etat="erreur", erreur="Annulé.", avancement=None)
+
+
 def ouvrier() -> None:
     while True:
         pid = FILE.get()
         try:
-            preparer(pid)
-        except Exception as e:
-            message = str(e) if isinstance(e, ErreurService) else f"{type(e).__name__} : {e}"
-            if not isinstance(e, ErreurService):
-                traceback.print_exc()
+            if lire(pid).get("etat") not in ETAPES_ANNULABLES:
+                continue  # annulé pendant qu'il attendait, ou supprimé
+        except Exception:
+            continue
+        with taches.tache(cle(pid)):
             try:
-                etape = ETAPES.get(lire(pid).get("etat"))
-                if etape:  # indique l'étape qui a échoué
-                    message = f"{etape.split(' (')[0]} : {message}"
-                print(f"[{pid}] échec : {message}", flush=True)
-                p = modifier_projet(pid, etat="erreur", erreur=message, avancement=None)
-                services.notifier("Seasons Atelier : échec", f"{p.get('titre')}\n{message}", f"{URL_PUBLIQUE}/", "warning")
-            except Exception:
-                pass
+                preparer(pid)
+                erreur = None
+            except Exception as e:
+                erreur = e
+            annule = taches.annulee()
+        if annule or erreur is None:
+            continue  # annulé : celui qui a annulé a déjà écrit l'état du projet
+        _signaler_echec(pid, erreur)
+
+
+def _signaler_echec(pid: str, e: Exception) -> None:
+    message = str(e) if isinstance(e, ErreurService) else f"{type(e).__name__} : {e}"
+    if not isinstance(e, ErreurService):
+        traceback.print_exception(e)
+    try:
+        etape = ETAPES.get(lire(pid).get("etat"))
+        if etape:  # indique l'étape qui a échoué
+            message = f"{etape.split(' (')[0]} : {message}"
+        print(f"[{pid}] échec : {message}", flush=True)
+        p = modifier_projet(pid, etat="erreur", erreur=message, avancement=None)
+        services.notifier("Seasons Atelier : échec", f"{p.get('titre')}\n{message}", f"{URL_PUBLIQUE}/", "warning")
+    except Exception:
+        pass
 
 
 def demarrer() -> None:
@@ -161,6 +191,7 @@ def transcrire_par_morceaux(pid: str, audio: Path, duree: float, langue: str, mo
     dossier = audio.parent / "morceaux"
     dossier.mkdir(exist_ok=True)
     for k in range(faits, total):
+        taches.verifier()
         a, b = coupes[k], coupes[k + 1]
         modifier_projet(pid, avancement=f"partie {k + 1} sur {total}" if total > 1 else None)
         morceau = dossier / f"morceau-{k + 1}.mp3"
@@ -190,6 +221,7 @@ def telecharger(pid: str) -> None:
         services.metube_ajouter(p["lien"])
     debut = time.time()
     while True:
+        taches.verifier()
         etat = services.metube_suivre(p["idVideo"])
         if etat["etat"] == "pret":
             break

@@ -38,6 +38,7 @@ import posts_publication
 import passages
 import stickers
 import studio
+import taches
 import publication
 import rendu
 import services
@@ -166,20 +167,38 @@ def se_deconnecter():
 FILE_RENDU: "queue.Queue[tuple[str, int]]" = queue.Queue()
 
 
+def cle_rendu(pid: str, n: int) -> str:
+    return f"rendu:{pid}:{n}"
+
+
 def ouvrier_rendu() -> None:
     while True:
         pid, n = FILE_RENDU.get()
         try:
-            modifier_clip(pid, n, statut="rendu", progression=0, erreur=None)
-            (ecran.rendre if lire(pid).get("type") == "ecran" else rendu.rendre)(pid, n)
-            modifier_clip(pid, n, statut="pret", progression=1, message="Vidéo prête.", renduLe=time.time())
-        except HTTPException as e:
-            modifier_clip(pid, n, statut="erreur", erreur=str(e.detail))
-        except Exception as e:
-            modifier_clip(pid, n, statut="erreur", erreur=str(e)[-800:])
+            if trouver_clip(lire(pid), n).get("statut") != "en_file":
+                continue  # annulé pendant qu'il attendait, ou supprimé
+        except Exception:
+            continue
+        with taches.tache(cle_rendu(pid, n)):
+            erreur = None
+            try:
+                modifier_clip(pid, n, statut="rendu", progression=0, erreur=None, annule=False)
+                (ecran.rendre if lire(pid).get("type") == "ecran" else rendu.rendre)(pid, n)
+                modifier_clip(pid, n, statut="pret", progression=1, message="Vidéo prête.", renduLe=time.time())
+            except Exception as e:
+                erreur = e
+            annule = taches.annulee()
+        if annule or erreur is None:
+            continue  # annulé : la route d'annulation a déjà remis l'extrait en état
+        try:
+            detail = str(erreur.detail) if isinstance(erreur, HTTPException) else str(erreur)[-800:]
+            modifier_clip(pid, n, statut="erreur", erreur=detail)
+        except Exception:
+            pass
 
 
 def demarrage():
+    taches.installer()  # avant tout ouvrier : leurs programmes (ffmpeg…) deviennent annulables
     for p in tous_les_projets():  # rendus interrompus par un redémarrage : on les relance
         for c in p.get("clips", []):
             if c.get("statut") in ("en_file", "rendu"):
@@ -332,6 +351,40 @@ def creer_projet(corps: dict = Body(...)):
     ecrire(p)
     analyse.lancer(pid)
     return {"id": pid}
+
+
+@app.post("/api/projets/{pid}/annuler")
+def annuler_preparation(pid: str):
+    """Arrête la préparation d'un projet (téléchargement, transcription, rushes, montage…), en file ou en cours."""
+    p = lire(pid)
+    if p.get("etat") not in analyse.ETAPES_ANNULABLES:
+        raise HTTPException(409, "Rien n'est en cours sur ce projet")
+    analyse.annuler(pid)
+    return {"ok": True, "enCours": False}
+
+
+@app.post("/api/projets/{pid}/clips/{n}/annuler")
+def annuler_rendu(pid: str, n: int):
+    """Arrête la création d'une vidéo (en file ou en cours) ; l'extrait et ses réglages restent intacts."""
+    with VERROU:
+        c = trouver_clip(lire(pid), n)
+        if c.get("statut") not in ("en_file", "rendu"):
+            raise HTTPException(409, "Cette vidéo n'est pas en cours de création")
+        taches.annuler(cle_rendu(pid, n))
+        return modifier_clip(pid, n, statut="a_relire", progression=0, erreur=None, message="Création annulée.", annule=True)
+
+
+@app.post("/api/projets/{pid}/ecran/annuler")
+def annuler_analyse_ecran(pid: str):
+    """Arrête l'analyse d'un enregistrement d'écran ; « Relancer l'analyse » la reprend."""
+    with VERROU:
+        p = _projet_ecran(pid)
+        if (p.get("analyseEcran") or {}).get("statut") not in ("attente", "analyse"):
+            raise HTTPException(409, "Aucune analyse en cours")
+        taches.annuler(ecran.cle(pid))
+        p["analyseEcran"].update(statut="erreur", message="Analyse annulée.", progression=0)
+        ecrire(p)
+    return p["analyseEcran"]
 
 
 @app.post("/api/projets/{pid}/relancer")

@@ -2,6 +2,7 @@
 const pid = decodeURIComponent(location.pathname.split('/').pop());
 const $ = (id) => document.getElementById(id);
 const echap = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ETATS_ANNULABLES = ['attente', 'telechargement', 'transcription', 'traduction', 'selection', 'musique', 'conversion', 'coupes', 'montage'];
 const STATUTS = { a_relire: 'À relire', en_file: 'En attente', rendu: 'Création...', pret: 'Prête', erreur: 'Erreur', ecarte: 'Écarté' };
 const MARGE = 15;
 const MARGE_COTES = 70;
@@ -255,6 +256,7 @@ async function charger() {
     $('texte-attente').innerHTML = projet.etat === 'erreur'
       ? `<span class="erreur-texte">Erreur : ${echap(projet.erreur)}</span><br><a href="/">Retour aux projets pour relancer</a>`
       : `${echap(projet.etape || projet.etat)}${projet.avancement ? ' · ' + echap(projet.avancement) : ''}`;
+    $('annuler-preparation').hidden = !ETATS_ANNULABLES.includes(projet.etat);
     if (projet.etat !== 'erreur') setTimeout(charger, 3000);
     return;
   }
@@ -1383,16 +1385,31 @@ function afficherStatut() {
   $('volume-aide').textContent = texteVolume(c.renduLe ? c.volumeInfo : null, c.volume);
   $('supprimer-extrait').disabled = enCours;
   $('progression').hidden = !enCours;
+  $('annuler-rendu').hidden = !enCours; $('annuler-rendu').disabled = false;
   $('progression').firstElementChild.style.width = `${Math.round((c.progression || 0) * 100)}%`;
   const msg = $('message');
   msg.classList.toggle('erreur', c.statut === 'erreur');
   msg.textContent = c.statut === 'erreur' ? `Erreur : ${c.erreur}` : c.statut === 'en_file' ? 'En attente : une seule vidéo est créée à la fois.'
     : c.statut === 'rendu' ? 'Création de la vidéo en cours...' : c.statut === 'pret' ? 'Vidéo prête. Passe à la couverture puis au brouillon.'
+    : c.annule ? 'Création annulée. Tes réglages sont gardés : relance-la quand tu veux.'
     : c.renduLe ? 'Modifiée depuis la dernière création : recrée la vidéo pour appliquer les changements.' : '';
   const base = `/api/projets/${pid}/clips/${c.n}`;
   $('telechargements').innerHTML = c.statut === 'pret'
     ? `<a href="${base}/final.mp4?telecharger=1">Vidéo (.mp4)</a><a href="${base}/fr.srt">Sous-titres français (.srt)</a><a href="${base}/en.srt">Sous-titres anglais (.srt)</a>` : '';
 }
+
+$('annuler-preparation').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try { await api(`/api/projets/${pid}/annuler`, { method: 'POST' }); } catch (err) { alert(err.message); }
+  e.target.disabled = false; charger();
+});
+$('annuler-rendu').addEventListener('click', async (e) => {
+  const c = clip(); if (!c) return;
+  e.target.disabled = true;
+  try { Object.assign(c, await api(`/api/projets/${pid}/clips/${c.n}/annuler`, { method: 'POST' })); }
+  catch (err) { alert(err.message); }
+  afficherListe(); afficherClip();
+});
 
 $('valider').addEventListener('click', async () => {
   clearTimeout(minuterie); await envoyer();

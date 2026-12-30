@@ -239,6 +239,7 @@ function etatProjet(p) {
   return morceaux.join(' · ');
 }
 
+const ACTIFS = ['attente', 'telechargement', 'transcription', 'traduction', 'selection', 'musique', 'conversion', 'coupes', 'montage']; // préparation en file ou en cours : annulable
 let minuterie = null;
 async function charger() {
   clearTimeout(minuterie);
@@ -253,6 +254,8 @@ async function charger() {
         <div class="meta">${new Date(p.creeLe * 1000).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}
           · ${p.type === 'ecran' ? (p.vueEcran === 'partition' ? 'Partition' : 'Piano roll') : p.origine === 'rushes' ? 'Rushes' : p.type === 'musique' ? 'Morceau' : 'Vidéo parlée'} · ${etatProjet(p)}</div>
       </div>
+      ${ACTIFS.includes(p.etat) ? `<button class="discret" data-annuler="${echap(p.id)}">Annuler</button>` : ''}
+      ${p.type === 'ecran' && ['attente', 'analyse'].includes(p.analyseEcran) ? `<button class="discret" data-annuler-ecran="${echap(p.id)}">Annuler l'analyse</button>` : ''}
       ${p.etat === 'erreur' ? `<button data-relancer="${echap(p.id)}">Relancer</button>` : ''}
       ${p.etat === 'a_relire' ? `<a href="/projet/${encodeURIComponent(p.id)}"><button class="principal">Ouvrir</button></a>` : ''}
       ${p.etat === 'studio' ? `<a href="/projet/${encodeURIComponent(p.id)}/studio"><button class="principal">Monter</button></a>` : ''}
@@ -263,7 +266,10 @@ async function charger() {
 
 document.addEventListener('click', async (e) => {
   const sup = e.target.dataset.supprimer, rel = e.target.dataset.relancer;
+  const ann = e.target.dataset.annuler, annEcran = e.target.dataset.annulerEcran;
   try {
+    if (ann) { e.target.disabled = true; await api(`/api/projets/${encodeURIComponent(ann)}/annuler`, { method: 'POST' }); charger(); }
+    if (annEcran) { e.target.disabled = true; await api(`/api/projets/${encodeURIComponent(annEcran)}/ecran/annuler`, { method: 'POST' }); charger(); }
     if (sup && confirm('Supprimer ce projet, ses vidéos et ses couvertures ? La vidéo d\'origine reste dans MeTube.')) {
       await api(`/api/projets/${encodeURIComponent(sup)}`, { method: 'DELETE' }); charger();
     }

@@ -23,6 +23,10 @@
       <h2>1 · Analyse de l'écran</h2>
       <p class="message" id="analyse-etat">…</p>
       <div class="barre-progression" id="analyse-barre" hidden><span></span></div>
+      <div class="ligne-actions" id="analyse-controle" hidden>
+        <button class="discret" id="b-annuler-analyse">Annuler l'analyse</button>
+        <button class="principal" id="b-reprendre-analyse">Relancer l'analyse</button>
+      </div>
       <div class="cadre-source" id="cadre-source">
         <img id="image-source" alt="Image de l'enregistrement">
         <div class="zone" id="zone" hidden>
@@ -194,6 +198,7 @@
       <h2>4 · Vidéo</h2>
       <div class="ligne-actions">
         <button class="principal" id="b-creer">Créer la vidéo</button>
+        <button class="discret" id="b-annuler-video" hidden>Annuler la création</button>
         <span class="message" id="video-etat"></span>
       </div>
       <div class="barre-progression" id="video-barre" hidden><span></span></div>

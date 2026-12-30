@@ -12,6 +12,12 @@ async function api(url, options = {}) {
   if (!r.ok) throw new Error(rep.erreur || rep.detail || `Erreur ${r.status}`);
   return rep;
 }
+const ETATS_ANNULABLES = ['attente', 'telechargement', 'transcription', 'traduction', 'selection', 'musique', 'conversion', 'coupes', 'montage'];
+document.getElementById('annuler-preparation').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try { await api(`/api/projets/${pid}/annuler`, { method: 'POST' }); } catch (err) { alert(err.message); }
+  e.target.disabled = false; montageLance = false; charger();
+});
 const json = (method, corps) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) });
 let minuterieToast = null;
 function toast(texte, action = null, fn = null, duree = 7000) {
@@ -79,6 +85,8 @@ async function charger() {
       ? `<span class="erreur-texte">Erreur : ${echap(S.erreur)}</span><br><a href="/">Retour aux projets pour relancer</a>`
       : S.etat === 'rushes_envoi' ? 'Les rushes n\'ont pas fini d\'être envoyés. Supprime ce projet depuis l\'accueil et recommence l\'envoi.'
       : `${echap(S.etape || S.etat)}${S.avancement ? ' · ' + echap(S.avancement) : ''}`;
+    $('annuler-preparation').hidden = !ETATS_ANNULABLES.includes(S.etat);
+    $('annuler-preparation').textContent = S.etat === 'montage' ? 'Annuler le montage' : 'Annuler la préparation';
     if (S.etat !== 'erreur' && S.etat !== 'rushes_envoi') setTimeout(charger, 3000);
     return;
   }

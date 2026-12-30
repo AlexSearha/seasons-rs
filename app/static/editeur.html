@@ -19,7 +19,8 @@
 </header>
 
 <div class="attente-projet" id="attente-projet" hidden>
-  <div class="panneau"><h2>Préparation en cours</h2><p id="texte-attente"></p><p class="meta">La page s'ouvre toute seule quand les extraits sont prêts.</p></div>
+  <div class="panneau"><h2>Préparation en cours</h2><p id="texte-attente"></p><p class="meta">La page s'ouvre toute seule quand les extraits sont prêts.</p>
+    <button class="discret" id="annuler-preparation" hidden>Annuler la préparation</button></div>
 </div>
 
 <div class="editeur" id="editeur" hidden>
@@ -236,6 +237,7 @@
         <button class="principal" id="valider">Créer la vidéo</button>
         <button id="ecarter">Écarter</button>
         <button class="discret" id="supprimer-extrait">Supprimer cet extrait</button>
+        <button class="discret" id="annuler-rendu" hidden>Annuler la création</button>
         <div class="progression" id="progression" hidden><div></div></div>
       </div>
       <div class="message" id="message"></div>

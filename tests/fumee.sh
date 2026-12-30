@@ -31,6 +31,9 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' -u essai:Essai*12345 "localhost:18
 RID=$(curl "${A[@]}" -X POST -H 'Content-Type: application/json' -d '{"titre":"Fumee rushes","format":"16:9"}' localhost:18096/api/rushes | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])")
 curl "${A[@]}" "localhost:18096/api/projets/$RID/studio" | grep -q '"rushes_envoi"' || { echo "Studio : état inattendu"; exit 1; }
 curl "${A[@]}" -o /dev/null "localhost:18096/projet/$RID/studio" || { echo "Page du studio absente"; exit 1; }
+# annuler : refusé (409) quand rien ne tourne, plutôt qu'une panne
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -u essai:Essai*12345 -X POST "localhost:18096/api/projets/$RID/annuler")
+[ "$CODE" = 409 ] || { echo "Annuler sans tâche : attendu 409, reçu $CODE"; exit 1; }
 CODE=$(curl -s -o /dev/null -w '%{http_code}' -u essai:Essai*12345 -X POST "localhost:18096/api/projets/$RID/rushes/lancer")
 [ "$CODE" = 422 ] || { echo "Lancer sans rush : attendu 422, reçu $CODE"; exit 1; }
 curl "${A[@]}" -X DELETE "localhost:18096/api/projets/$RID" >/dev/null || { echo "Suppression du projet de rushes impossible"; exit 1; }

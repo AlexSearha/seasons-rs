@@ -26,6 +26,7 @@ from PIL import Image, ImageDraw, ImageFont
 import polices
 import statique
 from stockage import PROJETS, VERROU, ecrire, lire, modifier_clip, nouvelle_couverture, trouver_clip
+import taches
 
 FPS = 30
 LARGEUR_ANALYSE = 960
@@ -195,6 +196,10 @@ def taille_analyse(p: dict) -> tuple[int, int]:
 FILE: "queue.Queue[str]" = queue.Queue()
 
 
+def cle(pid: str) -> str:
+    return f"ecran:{pid}"
+
+
 def lancer_analyse(pid: str) -> None:
     with VERROU:
         p = lire(pid)
@@ -214,13 +219,24 @@ def ouvrier() -> None:
     while True:
         pid = FILE.get()
         try:
-            analyser(pid)
-        except Exception as e:
-            traceback.print_exc()
+            if (lire(pid).get("analyseEcran") or {}).get("statut") not in ("attente", "analyse"):
+                continue  # annulée pendant qu'elle attendait, ou projet supprimé
+        except Exception:
+            continue
+        with taches.tache(cle(pid)):
+            erreur = None
             try:
-                _etat(pid, statut="erreur", message=f"Analyse impossible : {e}"[-500:])
-            except Exception:
-                pass
+                analyser(pid)
+            except Exception as e:
+                erreur = e
+            annule = taches.annulee()
+        if annule or erreur is None:
+            continue  # annulée : la route d'annulation a déjà écrit l'état
+        traceback.print_exception(erreur)
+        try:
+            _etat(pid, statut="erreur", message=f"Analyse impossible : {erreur}"[-500:])
+        except Exception:
+            pass
 
 
 def demarrer() -> None:

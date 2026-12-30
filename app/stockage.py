@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 import polices
+import taches
 from config import env
 
 DONNEES = Path(env("DONNEES", "/data")).resolve()
@@ -148,6 +149,7 @@ def _migrer(p: dict) -> dict:
 
 
 def ecrire(p: dict) -> None:
+    taches.verifier()  # une tâche annulée s'arrête à sa prochaine écriture, sans rien enregistrer
     with VERROU:
         f = PROJETS / p["id"] / "projet.json"
         tmp = f.with_suffix(".tmp")

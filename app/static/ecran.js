@@ -73,6 +73,9 @@ function afficherAnalyse() {
   $('analyse-barre').hidden = !encours;
   $('analyse-barre').firstElementChild.style.width = `${Math.round((ae.progression || 0) * 100)}%`;
   ['b-zone', 'b-tete', 'b-auto'].forEach((id) => { $(id).disabled = encours; });
+  $('analyse-controle').hidden = !encours && ae.statut !== 'erreur';
+  $('b-annuler-analyse').hidden = !encours; $('b-annuler-analyse').disabled = false;
+  $('b-reprendre-analyse').hidden = ae.statut !== 'erreur';
   $('b-auto').hidden = !ae.zone && !ae.couleur;
   dessinerZone(); dessinerGraphique();
 }
@@ -177,6 +180,17 @@ $('image-source').addEventListener('click', async (e) => {
   await relancerAnalyse({ clic: { t: temps, x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height } });
 });
 $('b-relancer').addEventListener('click', () => relancerAnalyse({ zone: zoneEdition }));
+$('b-reprendre-analyse').addEventListener('click', () => relancerAnalyse({}));
+$('b-annuler-analyse').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try { projet.analyseEcran = await api(`/api/projets/${encodeURIComponent(pid)}/ecran/annuler`, json({})); afficherAnalyse(); afficherVideo(); }
+  catch (err) { alert(err.message); e.target.disabled = false; }
+});
+$('b-annuler-video').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try { const c = await api(`/api/projets/${encodeURIComponent(pid)}/clips/${numero}/annuler`, json({})); Object.assign(clip, c); afficherVideo(); }
+  catch (err) { alert(err.message); e.target.disabled = false; }
+});
 $('b-auto').addEventListener('click', () => relancerAnalyse({ automatique: true }));
 
 async function relancerAnalyse(corps) {
@@ -931,9 +945,10 @@ function afficherVideo() {
   $('b-creer').disabled = ae.statut !== 'pret' || ['en_file', 'rendu'].includes(s);
   $('b-creer').textContent = s === 'pret' ? 'Recréer la vidéo' : 'Créer la vidéo';
   $('video-etat').textContent = s === 'en_file' ? 'En file d\'attente…' : s === 'rendu' ? (clip.message || 'Création…')
-    : s === 'erreur' ? `Erreur : ${clip.erreur}` : s === 'pret' ? 'Vidéo prête.' : ae.statut !== 'pret' ? 'Disponible après l\'analyse.' : '';
+    : s === 'erreur' ? `Erreur : ${clip.erreur}` : s === 'pret' ? 'Vidéo prête.' : clip.annule ? 'Création annulée : tes réglages sont gardés.' : ae.statut !== 'pret' ? 'Disponible après l\'analyse.' : '';
   $('video-etat').classList.toggle('erreur', s === 'erreur');
   $('video-barre').hidden = s !== 'rendu';
+  $('b-annuler-video').hidden = !['en_file', 'rendu'].includes(s); $('b-annuler-video').disabled = false;
   $('video-barre').firstElementChild.style.width = `${Math.round((clip.progression || 0) * 100)}%`;
   const pret = s === 'pret';
   const src = `/api/projets/${encodeURIComponent(pid)}/clips/${numero}/final.mp4?v=${clip.renduLe || 0}`;

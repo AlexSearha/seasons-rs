@@ -8,8 +8,8 @@ envoi à Postiz (« socials »).
 
 1. Envoi sur `main` : GitHub construit l'image, lance `tests/fumee.sh` dedans et publie
    `ghcr.io/<compte>/atelier:main` (pour essayer).
-2. Une étiquette `v0.14.1` publie `ghcr.io/<compte>/atelier:0.14.1` et `:latest`.
-3. Dans Dockge, stack `atelier`, panneau `.env` : `ATELIER_IMAGE_VERSION=0.14.1`, puis **Update**.
+2. Une étiquette `v0.15.0` publie `ghcr.io/<compte>/atelier:0.15.0` et `:latest`.
+3. Dans Dockge, stack `atelier`, panneau `.env` : `ATELIER_IMAGE_VERSION=0.15.0`, puis **Update**.
    Revenir en arrière : remettre l'ancien numéro, **Update**.
 
 ## Appliquer une nouvelle version reçue
@@ -17,10 +17,10 @@ envoi à Postiz (« socials »).
 Version livrée en fichier `.patch`, depuis le dossier du dépôt :
 
 ```
-git am "Atelier 0.14.1.patch"
-git tag v0.14.1
+git am "Atelier 0.15.0.patch"
+git tag v0.15.0
 git push
-git push origin v0.14.1
+git push origin v0.15.0
 ```
 
 (`git push --follow-tags` n'envoie pas une étiquette créée par `git tag v…` : il faut `git push origin v…`.)
@@ -37,5 +37,11 @@ Le studio de rushes demande à Whisper les horaires des mots : le conteneur Whis
 `faster_whisper` ou `openai_whisper` (variable `ASR_ENGINE`), sinon le studio l'indique clairement.
 `ATELIER_GIPHY_CLE` (facultatif) active la recherche de stickers GIPHY dans l'éditeur vidéo ; sans elle,
 on peut toujours importer ses propres GIF ou PNG.
+Les tâches longues passent par trois files, une tâche à la fois chacune : préparation des projets (YouTube, rushes,
+montage), création des vidéos, analyse des enregistrements d'écran. Chaque tâche en file ou en cours a un bouton
+**Annuler** (accueil, page du projet, studio, page de partition). L'annulation tue aussitôt le ffmpeg en cours ; une
+requête déjà partie vers Whisper, Gemini ou MeTube finit d'abord, et la tâche s'arrête juste après. Le travail déjà
+fait est gardé : **Relancer** reprend à l'étape interrompue, un montage annulé revient au studio, une vidéo annulée
+garde ses réglages. Un redémarrage du conteneur, lui, relance les tâches qui étaient en cours.
 Les données (projets, posts, médias, polices) vivent dans `/data`, monté depuis le dossier du NAS.
 Dans le code, « clip » désigne un extrait vidéo (les routes `/api/projets/…/clips/…` ne changent pas).
